@@ -211,7 +211,8 @@ impl T {
             .scalar(
                 "select count(*) from file_object fo where fo.tenant_id = $1 and $2::uuid is null and (fo.entity is null or (fo.entity = 'DriveFile' \
                  and not exists (select 1 from e_drive_file_version v where v.tenant_id = fo.tenant_id and v.stored_file = fo.id::text) \
-                 and not exists (select 1 from drive_doc_image i where i.tenant_id = fo.tenant_id and i.object = fo.id and i.file = fo.record_id)))",
+                 and not exists (select 1 from drive_doc_image i where i.tenant_id = fo.tenant_id and i.object = fo.id and i.file = fo.record_id) \
+                 and not exists (select 1 from drive_derivative d where d.tenant_id = fo.tenant_id and d.result_file = fo.id)))",
                 None,
             )
             .await;
