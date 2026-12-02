@@ -11,7 +11,7 @@ import { Badge } from "@ferrum/kit";
 import { useDropTarget } from "./dropping";
 import { type Editors, beginDrag, interactive } from "./FileList";
 import { FileGlyph } from "./FileGlyph";
-import { type Item, allows, contentUrl, defaultEditor, editorsFor, lookOf, shownName, sizeLabel } from "./files";
+import { type Item, allows, contentUrl, defaultEditor, editorsFor, lookOf, shownName, sizeLabel, thumbnailUrl } from "./files";
 import type { RowActions } from "./ItemMenu";
 import { ItemMenuLater as ItemMenu } from "./ItemMenuLater";
 import { thumbnailable } from "./kinds";
@@ -23,6 +23,9 @@ import type { View } from "./listing";
 function Picture({ it }: { it: Item }) {
   const [failed, setFailed] = useState(false);
   const look = lookOf(it.kind, it.name);
+  // The server's own thumbnail when it has made one (the version is in the address, so it is kept for good).
+  if (it.kind === "file" && it.thumbnail && !failed)
+    return <img className="drive-thumb" src={thumbnailUrl(it.id, it.version)} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} />;
   if (it.kind === "file" && thumbnailable(it.name, it.size) && !failed)
     return <img className="drive-thumb" src={`${contentUrl(it.id)}?inline=1&thumb=1`} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} />;
   return (

@@ -14,6 +14,8 @@ export interface Item {
   modified_at: string;
   modified_by: string | null;
   permission: string;
+  /** A file's current version number. */
+  version?: number | null;
   locked_by: string | null;
   starred?: boolean;
   trashed?: boolean;
@@ -30,13 +32,24 @@ export interface Item {
   share_expires_at?: string | null;
   /** In the trash: when it went there. */
   trashed_at?: string | null;
+  /** A thumbnail of the current version has been made by the server (`/files/{id}/thumbnail`). */
+  thumbnail?: boolean;
 }
 
 /** What the share dialog needs to know of an item. */
 export type Shareable = Pick<Item, "id" | "name" | "kind">;
 
 /** One item in full (`item_info`): where it is, its versions and comments. */
+/** What a legal hold or a retention policy says of an item (`item_info`.custody). */
+export interface Custody {
+  held: boolean;
+  held_inside?: boolean;
+  kept_until?: string | null;
+  kept_by?: string | null;
+}
+
 export interface ItemInfo extends Item {
+  custody?: Custody;
   parent: string | null;
   version?: number | null;
   created_at?: string;
@@ -60,6 +73,7 @@ export interface Listing {
 }
 
 /** Where a file's bytes are (add `?inline=1` to show it in place, `?version=` for an older one). */
+export const thumbnailUrl = (id: string, version?: number | null) => `/api/app/drive/files/${encodeURIComponent(id)}/thumbnail${version ? `?v=${version}` : ""}`;
 export const contentUrl = (id: string) => `/api/app/drive/files/${encodeURIComponent(id)}/content`;
 
 /** Documents edited live (`.fdoc`): Docs' editor opens them. */
