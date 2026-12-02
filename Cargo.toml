@@ -38,6 +38,13 @@ lopdf = { version = "0.45", default-features = false }
 quick-xml = "0.42"
 # Drive runs ffmpeg and reads and writes scratch files itself (src/derive/media.rs); already in the tree through the platform.
 tokio = { version = "1.45", features = ["process", "fs", "sync", "time", "io-util"] }
+# WebDAV (src/dav.rs; design S7, 2.9): the protocol is dav-server's, the file system and locks are Drive's. `http`, `bytes`,
+# `futures-util` and `xmltree` are what its signatures name (all in the tree already).
+dav-server = { version = "0.12", default-features = false }
+http = "1"
+bytes = "1"
+futures-util = "0.3"
+xmltree = "0.11"
 
 [dev-dependencies]
 ferrum-apps = { git = "https://github.com/CBFerrum/Ferrum", branch = "main" }

@@ -19,6 +19,7 @@ mod archive;
 mod collab;
 mod content;
 mod custody;
+mod dav;
 mod derive;
 mod docs;
 mod files;
