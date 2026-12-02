@@ -394,8 +394,22 @@
         - {name: root, label: Space or Team Folder, description: "A top folder's id: only the trash there"}
       contract:
         effect: transactional_action
-        returns: {type: object, properties: {deleted: {type: integer}, freed_bytes: {type: integer}, more: {type: boolean}}}
-        completion: "What the caller manages in the trash is deleted for good, 200 items at most a call (more says to call again)"
+        returns: {type: object, properties: {deleted: {type: integer}, freed_bytes: {type: integer}, more: {type: boolean}, stayed: {type: integer}}}
+        completion: "What the caller manages in the trash is deleted for good, 200 items at most a call (more says to call again); an item under a legal hold or kept by a retention policy stays in the trash, and stayed says how many"
+    - name: transfer_ownership
+      label: Transfer Ownership
+      permission: read
+      confirm: "The item and everything in it become the other person's and count in their storage. Continue?"
+      params:
+        - {name: item, label: Item, required: true}
+        - {name: to, label: To (Email), required: true}
+        - {name: keep_access, label: Keep Access, type: select, options: [Edit, Comment, View, None],
+           description: "The access you keep to it afterwards (Edit when not given)"}
+      contract:
+        effect: transactional_action
+        returns: {type: object, properties: {id: {type: string}, name: {type: string}, owner: {type: string}}}
+        completion: "The item and everything in it are in the new owner's space, counted in their quota; the old owner keeps the access asked for; an item in a team folder, a top folder, one being edited or one in the trash is refused"
+        agent: {money: false, destructive: false, decides: true}
     - name: check_out
       label: Check Out
       permission: read
@@ -848,3 +862,21 @@
     - {name: stored_file, type: data, read_only: true, hidden: true, description: "The platform file holding the template's bytes"}
     - {name: size, type: int, label: Size (Bytes), read_only: true, in_list: true}
   list: {columns: [title, file_kind, category, size], sort: title asc}
+
+- name: DriveRetention
+  label: Retention Policy
+  kind: master
+  module: drive
+  title_field: policy_name
+  description: "How long files in a folder (or everywhere) are kept at least, and when untouched files go to the trash. A legal hold always wins."
+  fields:
+    - {name: policy_name, type: data, required: true, unique: true, max_length: 80, in_list: true}
+    - {name: folder, type: link, to: DriveFolder, on_delete: cascade, in_list: true, description: "Its files and everything below; empty: every space and team folder"}
+    - {name: keep_days, type: int, min: 0, max: 36500, default: 0, required: true, in_list: true,
+       description: "Nothing in it is deleted for good, nor any version of it removed, until this many days after it was created; 0 = no minimum"}
+    - {name: trash_after_days, type: int, min: 0, max: 36500, default: 0, required: true, in_list: true,
+       description: "Files not changed for this many days go to the trash; 0 = never"}
+    - {name: reason, type: text, required: true, max_length: 500}
+    - {name: is_active, type: check, default: true, in_list: true}
+  agent: {money: false, decides: true, sends: false}
+  list: {columns: [policy_name, folder, keep_days, trash_after_days, is_active], sort: policy_name asc}

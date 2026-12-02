@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.26.0
+
+Needs the same platform as 0.25.0. Package `drive` 0.3.6 (a new entity and a new action).
+
+- **Legal holds and retention policies are kept before anything is deleted.** An item under a legal hold (itself, a
+  folder around it or, for a folder, anything inside it) is never deleted for good: `delete_forever` refuses it,
+  `empty_trash` leaves it in the trash and says how many stayed, the purge of old trash selects only what may go (so a
+  few held items cannot stop it), and no version of a held file is pruned. Trash, rename, move and new versions go on.
+  A new **Retention Policy** (`DriveRetention`, Drive Administrator) keeps files for a minimum number of days after
+  they were created (nothing deleted for good, no version pruned, until then; the longest policy over a file decides)
+  and/or sends files untouched for some days to the trash (the shortest decides; held, checked-out and open files are
+  left alone). The item's details say whether it is held and until when a policy keeps it.
+- **Transfer ownership.** `transfer_ownership` gives an item and everything in it to another person of the workspace:
+  it moves to the top of their space and counts in their quota; the giver keeps the access asked for (Edit by default,
+  or Comment, View, None). The owner or a Drive administrator may; items in team folders, top folders, items open for
+  editing and items in the trash are refused; a repeat answers the item unchanged.
+
 ## 0.25.0
 
 Needs the same platform as 0.24.0. Package `drive` 0.3.5 (one declared parameter).

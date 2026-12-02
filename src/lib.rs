@@ -18,6 +18,7 @@ mod acl;
 mod archive;
 mod collab;
 mod content;
+mod custody;
 mod derive;
 mod docs;
 mod files;
@@ -59,6 +60,7 @@ pub fn packages() -> std::result::Result<Vec<ferrum_meta::Package>, ferrum_meta:
 pub fn register(hooks: &mut HookRegistry) {
     keys::remember(hooks.vault());
     hooks.register("DriveSpace", Arc::new(hooks::SpaceHook));
+    hooks.register("DriveRetention", Arc::new(custody::RetentionHook));
     for entity in ["DriveFolder", "DriveFile", "DriveFileVersion", "DriveShare", "DriveLink", "DriveActivity", "DriveComment", "DriveStar", "DriveTemplate"] {
         hooks.register(entity, Arc::new(hooks::Guard));
     }
