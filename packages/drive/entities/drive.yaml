@@ -347,6 +347,17 @@
         effect: transactional_action
         returns: {type: object, properties: {id: {type: string}, parent: {type: string}}}
         completion: "The item is in the folder given, with everything in it; to another space or team folder its bytes move to that quota (Manage access)"
+    - name: set_focal_point
+      label: Set Focal Point
+      permission: read
+      params:
+        - {name: file, label: Picture, required: true}
+        - {name: x, label: Across (0 to 1), type: float}
+        - {name: y, label: Down (0 to 1), type: float}
+      contract:
+        effect: transactional_action
+        returns: {type: object, properties: {file: {type: string}, focal_x: {type: [number, "null"]}, focal_y: {type: [number, "null"]}}}
+        completion: "The picture's covers are centred there from now on (Edit access, pictures only); both empty clears it. Variants already made are not changed"
     - name: copy
       label: Copy
       permission: read
@@ -700,6 +711,8 @@
     - {name: content_type, type: data, read_only: true, description: "Detected from the file's bytes, never from what the uploader claimed"}
     - {name: size, type: int, label: Size (Bytes), read_only: true, in_list: true}
     - {name: sha256, type: data, label: SHA-256, read_only: true}
+    - {name: focal_x, type: float, label: Focal Point X, min: 0, max: 1, read_only: true, description: "Where a picture's covers are centred, across it from 0 to 1"}
+    - {name: focal_y, type: float, label: Focal Point Y, min: 0, max: 1, read_only: true, description: "Where a picture's covers are centred, down it from 0 to 1"}
     - {name: version_no, type: int, label: Version, read_only: true, in_list: true}
     - {name: current_version, type: link, to: DriveFileVersion, read_only: true, on_delete: set_null}
     - {name: modified_at, type: datetime, read_only: true, in_list: true, description: "When the current version arrived"}
@@ -881,3 +894,62 @@
     - {name: reason, type: text, required: true, max_length: 500}
     - {name: is_active, type: check, default: true, in_list: true}
   list: {columns: [policy_name, folder, keep_days, trash_after_days, is_active], sort: policy_name asc}
+
+- name: DriveImagePreset
+  label: Image Preset
+  kind: master
+  module: drive
+  title_field: preset_name
+  description: "A named size, shape and format for pictures: asked for by its name in an address or by another app."
+  fields:
+    - {name: preset_name, type: data, required: true, unique: true, max_length: 40, in_list: true, description: "Lower-case letters, digits and -"}
+    - {name: width, type: int, min: 64, max: 3840, in_list: true}
+    - {name: height, type: int, min: 64, max: 3840, in_list: true}
+    - {name: fit, type: select, options: [contain, cover, exact], default: contain, required: true, in_list: true}
+    - {name: format, type: select, options: [jpeg, png, webp], default: jpeg, required: true, in_list: true}
+    - {name: quality, type: int, min: 50, max: 95, default: 82}
+    - {name: crop, type: json, description: "{x, y, w, h} as parts of the picture, 0 to 1"}
+  list: {columns: [preset_name, width, height, fit, format], sort: preset_name asc}
+
+- name: DriveDerivativeRequest
+  label: File Result Request
+  kind: master
+  module: drive
+  description: >-
+    Asks Drive to make something from a stored file: its text, a thumbnail, a preview, a PDF, an image of a given size,
+    a video's poster, a web copy or its subtitles. Made once per file version and kind; told by the event
+    drive.derivative_ready, read with the action result.
+  owner_fields: [requested_by]
+  fields:
+    - {name: source, type: data, required: true, max_length: 36, in_list: true, description: "The stored file's id (what /files/<id> names)"}
+    - {name: kind, type: select, required: true, in_list: true, in_filter: true,
+       options: [text, thumbnail, preview, pdf, image, poster, web_video, subtitles, ocr]}
+    - {name: spec, type: json, description: "For image: {preset} or {width, height, fit, format, quality, crop}; for subtitles: {track}; else empty"}
+    - {name: for_entity, type: data, max_length: 80, description: "The record the result is tied to (the source's own when asked by a person)"}
+    - {name: for_record, type: data, max_length: 36}
+    - {name: requested_by, type: email, read_only: true, in_list: true}
+    - {name: state, type: select, options: [Queued, Running, Done, Failed, Skipped], default: Queued, read_only: true, in_list: true, in_filter: true}
+    - {name: result_file, type: data, read_only: true, max_length: 36}
+    - {name: note, type: data, read_only: true, max_length: 500}
+    - {name: derivative, type: data, read_only: true, hidden: true, max_length: 36}
+  indexes: [[derivative], [source]]
+  actions:
+    - name: result
+      label: Result
+      permission: read
+      read_only: true
+      hidden: true
+      contract:
+        effect: query
+        returns: {type: object, properties: {state: {type: string}, file: {type: [string, "null"]}, text: {type: [string, "null"]},
+                  truncated: {type: boolean}, note: {type: [string, "null"]}, facts: {type: object}}}
+        completion: "What was made, as it is now: the file's id, the words for text and ocr (200,000 characters at most), or why there is none"
+    - name: rerun
+      label: Make Again
+      permission: write
+      roles: [Drive Administrator]
+      contract:
+        effect: transactional_action
+        returns: {type: object, properties: {id: {type: string}, state: {type: string}}}
+        completion: "The result is queued to be made again; refused while it is being made"
+  list: {columns: [source, kind, state, requested_by, created_at], sort: created_at desc}

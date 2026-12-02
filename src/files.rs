@@ -247,6 +247,8 @@ pub(crate) async fn create_file(
     v.insert("current_version".into(), json!(version));
     k.set_values_tx(ctx, tx, "DriveFile", id, v).await?;
     attach(tx, ctx.tenant, object, id).await?;
+    // Its thumbnail and words are asked for in the same transaction (made by a job, outside it).
+    crate::derive::for_version(tx, ctx.tenant, object, content::file_type(c.content_type), c.content_type).await?;
     let item = tree::load_kind(tx, ctx.tenant, Kind::File, id, false).await?.ok_or_else(|| Error::internal("file vanished"))?;
     tree::log(tx, ctx, &item, "Upload", json!({"version": 1, "size": c.size()})).await?;
     Ok(item)
@@ -341,6 +343,7 @@ pub(crate) async fn add_version(
                        "file_type": content::file_type(c.content_type)});
     ferrum_kernel::outbox::enqueue(tx, ctx.tenant, "drive.file_changed", Some("DriveFile"), Some(file.id), facts).await?;
     attach(tx, ctx.tenant, object, file.id).await?;
+    crate::derive::for_version(tx, ctx.tenant, object, content::file_type(c.content_type), c.content_type).await?;
     let item = tree::load_kind(tx, ctx.tenant, Kind::File, file.id, false).await?.ok_or_else(|| Error::internal("file vanished"))?;
     tree::log(tx, ctx, &item, if check_in { "Check In" } else { "New Version" }, json!({"version": no, "size": c.size()})).await?;
     prune(tx, ctx, &item).await?;
@@ -392,8 +395,14 @@ async fn prune(tx: &mut Tx, ctx: &Ctx, file: &Item) -> Result<()> {
     let ids: Vec<Uuid> = old.iter().map(|o| o.0).collect();
     let objects: Vec<Uuid> = old.iter().filter_map(|o| o.2.as_deref().and_then(|s| s.parse().ok())).collect();
     let bytes: i64 = old.iter().map(|o| o.3.unwrap_or(0)).sum();
+    // What was made of the pruned versions goes with them (the derivative rows go with their source file's record).
+    let made: Vec<Uuid> = sqlx::query_scalar("select result_file from drive_derivative where tenant_id = $1 and source = any($2) and result_file is not null")
+        .bind(ctx.tenant)
+        .bind(&objects)
+        .fetch_all(&mut **tx)
+        .await?;
     sqlx::query("delete from e_drive_file_version where tenant_id = $1 and id = any($2)").bind(ctx.tenant).bind(&ids).execute(&mut **tx).await?;
-    drop_objects(tx, ctx.tenant, &[], &objects).await?;
+    drop_objects(tx, ctx.tenant, &[], &[objects.as_slice(), made.as_slice()].concat()).await?;
     let payer = tree::payer(tx, ctx.tenant, file.top()).await?;
     tree::charge(tx, ctx.tenant, payer, -bytes).await
 }

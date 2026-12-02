@@ -36,6 +36,8 @@ hayro = { version = "0.9", features = ["embed-fonts"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "tiff", "bmp"] }
 lopdf = { version = "0.45", default-features = false }
 quick-xml = "0.42"
+# Drive runs ffmpeg and reads and writes scratch files itself (src/derive/media.rs); already in the tree through the platform.
+tokio = { version = "1.45", features = ["process", "fs", "sync", "time", "io-util"] }
 
 [dev-dependencies]
 ferrum-apps = { git = "https://github.com/CBFerrum/Ferrum", branch = "main" }

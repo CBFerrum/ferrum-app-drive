@@ -61,6 +61,11 @@ pub fn register(hooks: &mut HookRegistry) {
     keys::remember(hooks.vault());
     hooks.register("DriveSpace", Arc::new(hooks::SpaceHook));
     hooks.register("DriveRetention", Arc::new(custody::RetentionHook));
+    hooks.register("DriveDerivativeRequest", Arc::new(derive::request::RequestHook));
+    hooks.register("DriveImagePreset", Arc::new(derive::images::PresetHook));
+    // What Drive makes of files: the job that makes it, and the confined helper its parsers run in.
+    hooks.add_job_handler(Arc::new(derive::DeriveJob));
+    hooks.add_helper("drive.parse", derive::helper);
     for entity in ["DriveFolder", "DriveFile", "DriveFileVersion", "DriveShare", "DriveLink", "DriveActivity", "DriveComment", "DriveStar", "DriveTemplate"] {
         hooks.register(entity, Arc::new(hooks::Guard));
     }

@@ -628,7 +628,28 @@ pub async fn starred(tx: &mut Tx, tenant: Uuid, email: &str, ids: &[Uuid]) -> Re
 pub async fn items_json(tx: &mut Tx, tenant: Uuid, g: &Grants, items: &[Item]) -> Result<Vec<Value>> {
     let ids: Vec<Uuid> = items.iter().map(|i| i.id).collect();
     let stars = starred(tx, tenant, &g.email, &ids).await?;
-    Ok(items.iter().map(|i| i.json(i.level(g), stars.contains(&i.id))).collect())
+    // The files whose current version has a thumbnail made: the grid asks only for those.
+    let thumbs: HashSet<Uuid> = sqlx::query_scalar(
+        "select f.id from e_drive_file f join e_drive_file_version v on v.tenant_id = f.tenant_id and v.id = f.current_version \
+         join drive_derivative d on d.tenant_id = f.tenant_id and d.source::text = v.stored_file and d.kind = 'thumbnail' and d.state = 'done' \
+         where f.tenant_id = $1 and f.id = any($2)",
+    )
+    .bind(tenant)
+    .bind(&ids)
+    .fetch_all(&mut **tx)
+    .await?
+    .into_iter()
+    .collect();
+    Ok(items
+        .iter()
+        .map(|i| {
+            let mut v = i.json(i.level(g), stars.contains(&i.id));
+            if thumbs.contains(&i.id) {
+                v["thumbnail"] = json!(true);
+            }
+            v
+        })
+        .collect())
 }
 
 /// The enclosing folders the caller can see, outermost first, ending with `item` itself when it

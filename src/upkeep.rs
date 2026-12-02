@@ -19,6 +19,7 @@ pub async fn run(k: &Kernel, tenant: Uuid) -> Result<()> {
     let purged = purge_trash(k, &ctx).await?;
     let expired = expire_shares(k, &ctx).await?;
     crate::custody::trash_untouched(k, &ctx).await?;
+    crate::derive::upkeep(k, tenant).await?;
     crate::docs::backfill(k, &ctx).await?;
     let mut tx = k.db.tenant_tx(tenant).await?;
     crate::collab::forget(&mut tx, tenant).await?;

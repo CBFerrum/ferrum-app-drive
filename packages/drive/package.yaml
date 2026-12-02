@@ -9,7 +9,7 @@ modules:
     label: Drive
     icon: hard-drive
     order: 47
-    items: [DriveSpace, DriveFolder, DriveFile, DriveFileVersion, DriveShare, DriveLink, DriveActivity, DriveComment, DriveTemplate, DriveRetention, DriveSettings,
+    items: [DriveSpace, DriveFolder, DriveFile, DriveFileVersion, DriveShare, DriveLink, DriveActivity, DriveComment, DriveTemplate, DriveRetention, DriveImagePreset, DriveDerivativeRequest, DriveSettings,
             report:drive_storage_by_user, report:drive_storage_by_team, report:drive_storage_by_type, report:drive_largest_files, report:drive_shared_externally]
 
 roles:
@@ -20,6 +20,8 @@ roles:
     permissions:
       - {entity: DriveSpace, read: true, create: true, if_owner: true}
       - {entity: DriveSettings, read: true}
+      - {entity: DriveImagePreset, read: true}
+      - {entity: DriveDerivativeRequest, read: true, create: true, if_owner: true}
   - name: Drive Administrator
     description: >-
       Manages Drive: settings, quotas, team folders, the workspace's templates for new files, and full access to every space, folder,
@@ -37,6 +39,8 @@ roles:
       - {entity: DriveStar, read: true}
       - {entity: DriveTemplate, read: true, export: true}
       - {entity: DriveRetention, read: true, write: true, create: true, delete: true, export: true}
+      - {entity: DriveImagePreset, read: true, write: true, create: true, delete: true, export: true}
+      - {entity: DriveDerivativeRequest, read: true, write: true, export: true}
 personal_data:
   - {entity: DriveSpace, match: owner, retain: "A space needs an owner: hand it over, then ask again"}
   - {entity: DriveFolder, match: owner, retain: "A folder needs an owner: hand it over, then ask again"}
@@ -47,6 +51,7 @@ personal_data:
   - {entity: DriveComment, match: author, erase: [author]}
   - {entity: DriveActivity, match: actor, erase: [actor]}
   - {entity: DriveStar, match: email, erase: [email]}
+  - {entity: DriveDerivativeRequest, match: requested_by, erase: [requested_by]}
 handover:
   - {entity: DriveFile, field: owner}
   - {entity: DriveFolder, field: owner}
@@ -63,3 +68,9 @@ events:
   - name: files_removed
     label: Files deleted for good
     payload: {type: object, required: [files], properties: {files: {type: array, maxItems: 500, items: {type: string, format: uuid}}}}
+  - name: derivative_ready
+    label: File result ready
+    entity: DriveDerivativeRequest
+    payload: {type: object, required: [request, kind, state], properties: {request: {type: string, format: uuid}, kind: {type: string},
+              state: {type: string}, source: {type: [string, "null"], format: uuid}, for_entity: {type: [string, "null"]},
+              for_record: {type: [string, "null"], format: uuid}, result_file: {type: [string, "null"], format: uuid}}}

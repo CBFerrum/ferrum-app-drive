@@ -303,7 +303,7 @@ fn search_branch(qb: &mut QueryBuilder<Postgres>, ctx: &Ctx, g: &Grants, kind: K
         let pattern = format!("%{}%", q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
         qb.push(" and (a.name ilike ").push_bind(pattern);
         if kind == Kind::File {
-            // Documents edited live are found by what they say too.
+            // Files are found by what they say too: documents edited live, and the words made of PDFs and Office files (drive_derivative).
             qb.push(
                 " or exists (select 1 from drive_doc_words w where w.tenant_id = a.tenant_id and w.file = a.id and w.search @@ websearch_to_tsquery('simple', ",
             )
@@ -395,7 +395,7 @@ async fn search(tx: &mut Tx, ctx: &Ctx, g: &Grants, p: &Params<'_>) -> Out {
         v["path"] = json!(path);
     }
     if let Some(q) = query {
-        let ids: Vec<Uuid> = items.iter().filter(|i| crate::docs::is_live(i)).map(|i| i.id).collect();
+        let ids: Vec<Uuid> = items.iter().filter(|i| i.kind == Kind::File).map(|i| i.id).collect();
         let found: HashMap<Uuid, String> = sqlx::query_as::<_, (Uuid, String)>(
             "select file, ts_headline('simple', replace(words, E'\\n', ' · '), websearch_to_tsquery('simple', $3), \
              'MaxFragments=1, MaxWords=20, MinWords=8, ShortWord=2, StartSel=«, StopSel=»') \

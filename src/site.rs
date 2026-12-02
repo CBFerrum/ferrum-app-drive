@@ -278,6 +278,10 @@ async fn app(k: &Kernel, ctx: &Ctx, req: &SiteRequest, path: &[&str]) -> Result<
             }
             return Ok(SiteResponse::json(201, &res?));
         }
+        // What Drive made of a file (design S7, 2.5, 2.6): its card's picture, its preview, a picture in a size asked for.
+        ("GET", ["files", file, "thumbnail"]) => return crate::derive::images::serve(k, ctx, id(file)?, false, p.int("v")?).await,
+        ("GET", ["files", file, "preview"]) => return crate::derive::images::serve(k, ctx, id(file)?, true, p.int("v")?).await,
+        ("GET", ["files", file, "image", asked]) => return crate::derive::images::serve_image(k, ctx, id(file)?, asked, p.int("v")?).await,
         ("GET", ["files", file, "content"]) => {
             let how = files::access_log(p.flag("thumb"), p.flag("inline"), req.headers.get("range").and_then(Value::as_str));
             return download(k, ctx, id(file)?, &p, how).await;
