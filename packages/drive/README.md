@@ -126,6 +126,7 @@ modified_by, created_at, colour, locked_by, locked_at, trashed, trashed_at, perm
 | `empty_trash` | `root?` → `{deleted, freed_bytes, more}` (Manage; 200 items per call) |
 | `check_out` | `file` → Item (Edit; not live documents) |
 | `check_in` | `file`, `content_base64`/`text?` (a last version), `comment?`, `force?` → Item (the holder; Manage with `force` breaks someone else's check-out) |
+| `transfer_ownership` | `item`, `to` (email), `keep_access?` (Edit, Comment, View, None) → Item: the item and everything in it become the other person's, counted in their quota (Manage access, and the owner or a Drive administrator; not in team folders) |
 | `restore_version` | `file`, `version`, `in_place?` → Item (Edit): the old content becomes the newest version; for a live document, a new document beside it, `Name (version N).fdoc`; with `in_place` (live documents only) the version becomes the document's own text for everyone who has it open, the text as it was is kept as a version "Before restoring version N", and `{file, name, restored_from, kept_as, unchanged}` is answered (`unchanged` when it already said that) |
 | `share` | `item`, `email` or `role`, `permission?` (View), `expires_at?` → `{id, item, email, role, permission, expires_at}` (Manage); sharing again replaces the grant; the person is notified in the app and, with the Mail app, by email (the email names no item). An email outside the workspace (a guest): see below |
 | `unshare` | `item`, `share?` / `email?` / `role?` → `{removed}` (Manage; anyone may remove their own share) |

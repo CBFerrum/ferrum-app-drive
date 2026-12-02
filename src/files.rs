@@ -370,13 +370,21 @@ async fn prune(tx: &mut Tx, ctx: &Ctx, file: &Item) -> Result<()> {
     if keep == 0 {
         return Ok(());
     }
-    let all: Vec<(Uuid, i64, Option<String>, Option<i64>, bool)> =
-        sqlx::query_as("select id, version_no, stored_file, size, coalesce(kept, false) from e_drive_file_version where tenant_id = $1 and file = $2")
-            .bind(ctx.tenant)
-            .bind(file.id)
-            .fetch_all(&mut **tx)
-            .await?;
+    // A file under a legal hold keeps every version; a retention policy keeps each one for its minimum.
+    if crate::custody::is_held(tx, ctx.tenant, file).await? {
+        return Ok(());
+    }
+    let floor = chrono::Utc::now() - chrono::Duration::days(crate::custody::keep_days(tx, ctx.tenant, file).await?.into());
+    let all: Vec<(Uuid, i64, Option<String>, Option<i64>, bool, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+        "select id, version_no, stored_file, size, coalesce(kept, false), created_at from e_drive_file_version where tenant_id = $1 and file = $2",
+    )
+    .bind(ctx.tenant)
+    .bind(file.id)
+    .fetch_all(&mut **tx)
+    .await?;
     let gone: HashSet<i64> = prunable(&all.iter().map(|v| (v.1, v.4)).collect::<Vec<_>>(), keep).into_iter().collect();
+    // Within a policy's minimum a version stays (counted as kept: it does not make room for others to go).
+    let gone: HashSet<i64> = gone.into_iter().filter(|no| all.iter().any(|v| v.1 == *no && v.5 < floor)).collect();
     let old: Vec<_> = all.into_iter().filter(|v| gone.contains(&v.1)).collect();
     if old.is_empty() {
         return Ok(());

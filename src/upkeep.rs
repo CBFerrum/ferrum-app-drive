@@ -18,6 +18,7 @@ pub async fn run(k: &Kernel, tenant: Uuid) -> Result<()> {
     ctx.request_id = format!("drive-upkeep-{}", Uuid::now_v7());
     let purged = purge_trash(k, &ctx).await?;
     let expired = expire_shares(k, &ctx).await?;
+    crate::custody::trash_untouched(k, &ctx).await?;
     crate::docs::backfill(k, &ctx).await?;
     let mut tx = k.db.tenant_tx(tenant).await?;
     crate::collab::forget(&mut tx, tenant).await?;
@@ -38,10 +39,16 @@ pub async fn purge_trash(k: &Kernel, ctx: &Ctx) -> Result<usize> {
     };
     let due: Vec<(Uuid, String)> = {
         let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-        let due = sqlx::query_as(
-            "(select id, 'folder' from e_drive_folder where tenant_id = $1 and trashed and trashed_at < now() - make_interval(days => $2) order by trashed_at limit $3) \
-             union all (select id, 'file' from e_drive_file where tenant_id = $1 and trashed and trashed_at < now() - make_interval(days => $2) order by trashed_at limit $3)",
-        )
+        // What a legal hold or a retention policy keeps is left out here, in the query: it never takes a place among what
+        // may go, so a few held items cannot stop the purge from reaching the rest.
+        let due = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "(select a.id, 'folder' from e_drive_folder a where a.tenant_id = $1 and a.trashed and a.trashed_at < now() - make_interval(days => $2) and not {} \
+             order by a.trashed_at limit $3) \
+             union all (select a.id, 'file' from e_drive_file a where a.tenant_id = $1 and a.trashed and a.trashed_at < now() - make_interval(days => $2) and not {} \
+             order by a.trashed_at limit $3)",
+            crate::custody::blocked_sql("a", Kind::Folder),
+            crate::custody::blocked_sql("a", Kind::File)
+        )))
         .bind(ctx.tenant)
         .bind(days as i32)
         .bind(BATCH)

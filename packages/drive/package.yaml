@@ -1,5 +1,5 @@
 package: drive
-version: 0.3.5
+version: 0.4.0
 label: Drive
 description: Team and personal file storage - folders, versions, check-out, sharing with people and roles, team folders with members, expiring public links with passwords and download limits, trash, quotas, search and storage reports.
 depends: [core]
@@ -9,7 +9,7 @@ modules:
     label: Drive
     icon: hard-drive
     order: 47
-    items: [DriveSpace, DriveFolder, DriveFile, DriveFileVersion, DriveShare, DriveLink, DriveActivity, DriveComment, DriveTemplate, DriveSettings,
+    items: [DriveSpace, DriveFolder, DriveFile, DriveFileVersion, DriveShare, DriveLink, DriveActivity, DriveComment, DriveTemplate, DriveRetention, DriveSettings,
             report:drive_storage_by_user, report:drive_storage_by_team, report:drive_storage_by_type, report:drive_largest_files, report:drive_shared_externally]
 
 roles:
@@ -36,6 +36,7 @@ roles:
       - {entity: DriveComment, read: true, export: true}
       - {entity: DriveStar, read: true}
       - {entity: DriveTemplate, read: true, export: true}
+      - {entity: DriveRetention, read: true, write: true, create: true, delete: true, export: true}
 personal_data:
   - {entity: DriveSpace, match: owner, retain: "A space needs an owner: hand it over, then ask again"}
   - {entity: DriveFolder, match: owner, retain: "A folder needs an owner: hand it over, then ask again"}
