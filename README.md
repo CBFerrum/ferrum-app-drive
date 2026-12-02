@@ -187,7 +187,7 @@ Ferrum Drive is for teams that use Google Drive, OneDrive or Dropbox and want th
 
 ### 🕒 Versions and locks
 
-- **Upload a new version** of a file, name a version and keep it, restore or download any version. Drive says how many versions it keeps (set by the administrator). A kept version is never pruned and does not count against the limit (at most 25 kept per file).
+- **Upload a new version** of a file, name a version and keep it, restore or download any version. A document edited live has its version restored in place (everyone who has it open sees it come back at once, and the text as it was is kept as a version) or as a copy beside it. Drive says how many versions it keeps (set by the administrator). A kept version is never pruned and does not count against the limit (at most 25 kept per file).
 - **A name clash asks once:** keep both, replace as a new version, or skip, for one file or for all.
 - **Restore.** Restoring an old version adds it again as the newest. For a live document it makes a copy beside it, called "Name (version N)".
 - **One editor at a time.** One editor lock per file, shared by the online editor and browser editors, records who holds it. Others open the file read-only and are told who is editing, and uploads and restores are refused until the session closes.

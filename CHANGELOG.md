@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.26.0 (written ahead: not built, not released)
+
+Needs the platform release that carries `coedit::replace`, the file helpers and the scan states (gapclose/q-4).
+
+- **Restore a live document's version in place.** `restore_version` takes `in_place` for a document edited live: the
+  version becomes the document's text for everyone who has it open, as one change, and the text as it was is kept as a
+  version ("Before restoring version N") in the same transaction. It answers `unchanged` when the document already says
+  that, and the action's right is Edit on the document.
+
 ## 0.25.0
 
 Needs the same platform as 0.24.0. Package `drive` 0.3.5 (one declared parameter).

@@ -615,14 +615,23 @@ pub async fn list_versions(tx: &mut Tx, ctx: &Ctx, g: &Grants, p: &Params<'_>) -
     Ok(json!({"file": f.id, "name": f.name, "versions": versions}))
 }
 
-/// `restore_version`: the old content becomes the newest version (history is never rewritten).
+/// `restore_version`: the old content becomes the newest version (history is never rewritten). A document edited live
+/// comes back as a copy beside it, or, with `in_place`, as the document's own text for everyone who has it open (the
+/// text as it was is kept as a version first).
 pub async fn restore_version(k: &Kernel, ctx: &Ctx, tx: &mut Tx, g: &Grants, p: &Params<'_>) -> Out {
     let file = p.req_uuid("file")?;
     let no = p.int("version")?.ok_or_else(|| Error::field("version", "is required"))?;
     let f = tree::open_kind(tx, ctx, g, Kind::File, file, Level::Edit, false).await?;
     check_lock(ctx, &f)?;
+    let in_place = p.flag("in_place");
     if crate::docs::is_live(&f) {
+        if in_place {
+            return crate::docs::restore_in_place(k, ctx, tx, &f, no).await;
+        }
         return crate::docs::restore_as_copy(k, ctx, tx, g, &f, no).await;
+    }
+    if in_place {
+        return Err(Error::field("in_place", "is for documents edited live; an ordinary file's version is restored over it already"));
     }
     if no == f.version_no {
         return Err(Error::invalid(format!("version {no} is already the current version")));

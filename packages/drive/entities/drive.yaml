@@ -424,10 +424,13 @@
       params:
         - {name: file, label: File, required: true}
         - {name: version, label: Version, type: int, required: true}
+        - {name: in_place, label: In Place, type: check,
+           description: "A document edited live only: the version becomes the document's text for everyone who has it open, and the text as it was is kept as a version. Without it, a live document's version is made a new document beside it"}
       contract:
         effect: transactional_action
-        returns: {type: object, properties: {id: {type: string}, name: {type: string}, version: {type: integer}}}
-        completion: "The version's content is the file's newest version; for a document edited live, a copy beside it"
+        returns: {type: object, properties: {id: {type: string}, name: {type: string}, version: {type: integer}, file: {type: string, format: uuid},
+                  restored_from: {type: integer}, kept_as: {type: [integer, "null"]}, unchanged: {type: boolean}}}
+        completion: "The version's content is the file's newest version; for a document edited live, a copy beside it, or, with in_place, the document's own text with the text before kept as a version"
     - name: keep_version
       label: Name or Keep Version
       permission: read
