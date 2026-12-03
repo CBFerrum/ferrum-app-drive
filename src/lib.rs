@@ -145,15 +145,26 @@ mod tests {
                 ("editors_url", "FERRUM_EDITORS_URL", "live"),
                 ("max_file_mb", "FERRUM_DRIVE_MAX_FILE_MB", "live"),
                 ("max_zip_mb", "FERRUM_DRIVE_MAX_ZIP_MB", "live"),
+                ("ffmpeg", "FERRUM_DRIVE_FFMPEG", "live"),
+                ("ocr_url", "FERRUM_DRIVE_OCR_URL", "live"),
             ]
         );
-        let vars =
-            ["FERRUM_OFFICE_URL", "FERRUM_OFFICE_WOPI_URL", "FERRUM_OFFICE_IPS", "FERRUM_EDITORS_URL", "FERRUM_DRIVE_MAX_FILE_MB", "FERRUM_DRIVE_MAX_ZIP_MB"];
+        let vars = [
+            "FERRUM_OFFICE_URL",
+            "FERRUM_OFFICE_WOPI_URL",
+            "FERRUM_OFFICE_IPS",
+            "FERRUM_EDITORS_URL",
+            "FERRUM_DRIVE_MAX_FILE_MB",
+            "FERRUM_DRIVE_MAX_ZIP_MB",
+            "FERRUM_DRIVE_FFMPEG",
+            "FERRUM_DRIVE_OCR_URL",
+        ];
         assert!(vars.iter().all(|v| std::env::var(v).is_err()), "nothing in the environment");
         let resolve = |pairs: &[(&str, &str)]| {
             ferrum_kernel::env::set(vars.iter().map(|v| (v.to_string(), pairs.iter().find(|(n, _)| n == v).map(|(_, x)| x.to_string()))).collect())
         };
         resolve(&[]);
+        assert!(derive::media::ffmpeg().is_none(), "no ffmpeg unless the operator names one");
         assert_eq!(office::available(), serde_json::json!({"online": false, "browser": false}), "not set up: nothing offered");
         assert_eq!((site::max_file_bytes(), archive::max_bytes()), (32 << 20, 128 << 20), "the app's own defaults");
         resolve(&[
@@ -166,6 +177,8 @@ mod tests {
         assert_eq!(office::available(), serde_json::json!({"online": true, "browser": true}), "the stored addresses reach Drive");
         assert_eq!((site::max_file_bytes(), archive::max_bytes()), (64 << 20, 256 << 20), "the stored limits reach Drive");
         // A live change (another snapshot swapped in) is seen at the next use, without a restart.
+        resolve(&[("FERRUM_DRIVE_FFMPEG", "/usr/bin/ffmpeg")]);
+        assert_eq!(derive::media::ffmpeg(), Some(std::path::PathBuf::from("/usr/bin/ffmpeg")));
         resolve(&[("FERRUM_DRIVE_MAX_FILE_MB", "8")]);
         assert_eq!((site::max_file_bytes(), office::available()["online"].clone()), (8 << 20, serde_json::json!(false)));
     }
