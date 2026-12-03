@@ -141,17 +141,13 @@ impl DocHook for RequestHook {
         let spec = doc.get("spec").cloned().unwrap_or_else(|| json!({}));
         let focal = if kind == Kind::Image { images::focal_tx(hc.tx, tenant, source_id).await? } else { None };
         let d = ensure(hc.tx, tenant, source_id, kind, &spec, focal, false).await?;
-        sqlx::query("update e_drive_derivative_request set derivative = $3 where tenant_id = $1 and id = $2")
-            .bind(tenant)
-            .bind(request)
-            .bind(d.id.to_string())
-            .execute(&mut **hc.tx)
-            .await?;
+        let link: Doc = [("derivative".to_string(), json!(d.id.to_string()))].into_iter().collect();
+        hc.kernel.set_values_tx(hc.ctx, hc.tx, "DriveDerivativeRequest", request, link).await?;
         if d.is_final() {
             let src = source(hc.tx, tenant, source_id).await?.ok_or_else(|| Error::NotFound("file".into()))?;
             let same = (src.entity.as_deref(), src.record) == (s(doc, "for_entity"), id(doc, "for_record"));
             if same || d.result_file.is_none() {
-                finish(hc.tx, tenant, request, &d, d.result_file).await?;
+                finish(hc.kernel, hc.ctx, hc.tx, request, &d, d.result_file).await?;
             } else {
                 // A copy tied to the other record is made outside this transaction, by the job's first step.
                 queue(hc.tx, tenant, d.id).await?;
@@ -206,11 +202,15 @@ impl DocHook for RequestHook {
                 if again == 0 {
                     return Err(Error::Conflict("it is being made now: ask again when it is done".into()));
                 }
-                sqlx::query("update e_drive_derivative_request set state = 'Queued', note = null where tenant_id = $1 and derivative = $2")
+                let waiting: Vec<Uuid> = sqlx::query_scalar("select id from e_drive_derivative_request where tenant_id = $1 and derivative = $2 for update")
                     .bind(tenant)
                     .bind(d.to_string())
-                    .execute(&mut **hc.tx)
+                    .fetch_all(&mut **hc.tx)
                     .await?;
+                for r in waiting {
+                    let back: Doc = [("state".to_string(), json!("Queued")), ("note".to_string(), Value::Null)].into_iter().collect();
+                    hc.kernel.set_values_tx(hc.ctx, hc.tx, "DriveDerivativeRequest", r, back).await?;
+                }
                 queue(hc.tx, tenant, d).await?;
                 Ok(Some(json!({"id": request, "state": "Queued"})))
             }
@@ -222,20 +222,26 @@ impl DocHook for RequestHook {
 /// Answers a waiting request with its derivative's end, in `tx`, once: the state changes only from waiting, and the event
 /// is written only with that change (it is at least once anyway: its readers compare the file with what they hold).
 /// Returns whether this call answered it.
-pub(crate) async fn finish(tx: &mut Tx, tenant: Uuid, request: Uuid, d: &Derivative, result: Option<Uuid>) -> Result<bool> {
+pub(crate) async fn finish(k: &Kernel, ctx: &Ctx, tx: &mut Tx, request: Uuid, d: &Derivative, result: Option<Uuid>) -> Result<bool> {
+    let tenant = ctx.tenant;
     let state = request_state(&d.state);
-    let row: Option<(String, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
-        "update e_drive_derivative_request set state = $3, result_file = $4, note = $5 where tenant_id = $1 and id = $2 and state in ('Queued', 'Running') \
-         returning kind, source, for_entity, for_record",
-    )
-    .bind(tenant)
-    .bind(request)
-    .bind(state)
-    .bind(result.map(|r| r.to_string()))
-    .bind(&d.note)
-    .fetch_optional(&mut **tx)
-    .await?;
-    let Some((kind, source, for_entity, for_record)) = row else { return Ok(false) };
+    // The row is locked while it is read: of two runs answering it, the second finds it answered.
+    type Row = (String, String, Option<String>, Option<String>, Option<String>);
+    let row: Option<Row> =
+        sqlx::query_as("select state, kind, source, for_entity, for_record from e_drive_derivative_request where tenant_id = $1 and id = $2 for update")
+            .bind(tenant)
+            .bind(request)
+            .fetch_optional(&mut **tx)
+            .await?;
+    let Some((was, kind, source, for_entity, for_record)) = row else { return Ok(false) };
+    if !matches!(was.as_str(), "Queued" | "Running") {
+        return Ok(false);
+    }
+    let values: Doc = [("state", json!(state)), ("result_file", json!(result.map(|r| r.to_string()))), ("note", json!(d.note))]
+        .into_iter()
+        .map(|(n, v)| (n.to_string(), v))
+        .collect();
+    k.set_values_tx(ctx, tx, "DriveDerivativeRequest", request, values).await?;
     let payload = json!({
         "request": request, "kind": kind, "state": state, "source": source.and_then(|s| s.parse::<Uuid>().ok()),
         "for_entity": for_entity, "for_record": for_record.and_then(|r| r.parse::<Uuid>().ok()), "result_file": result,
@@ -273,6 +279,8 @@ pub(crate) async fn deliver(k: &Kernel, tenant: Uuid, request: Uuid) -> Result<(
             .await?;
     let Some((state, result_file, note)) = row else { return Ok(()) };
     let mut d = Derivative { id: derivative, state, result_file, note };
+    let mut ctx = Ctx::system(tenant, k.registry.schema(tenant).await?);
+    ctx.request_id = format!("drive-deliver-{}", Uuid::now_v7());
     if !d.is_final() {
         return Ok(());
     }
@@ -296,19 +304,15 @@ pub(crate) async fn deliver(k: &Kernel, tenant: Uuid, request: Uuid) -> Result<(
             d.state = "failed".into();
             d.note = Some("too large to copy: ask with the file's own record".into());
         } else {
-            let mut ctx = Ctx::system(tenant, k.registry.schema(tenant).await?);
-            ctx.request_id = format!("drive-deliver-{}", Uuid::now_v7());
             let made = k.copy_file(&ctx, f, Some((entity, record))).await?;
             copy = made["id"].as_str().and_then(|s| s.parse::<Uuid>().ok());
         }
     }
     let mut tx = k.db.tenant_tx(tenant).await?;
     let result = if d.state == "done" { copy.or(d.result_file) } else { None };
-    let answered = finish(&mut tx, tenant, request, &d, result).await?;
+    let answered = finish(k, &ctx, &mut tx, request, &d, result).await?;
     tx.commit().await?;
     if !answered && let Some(c) = copy {
-        let mut ctx = Ctx::system(tenant, k.registry.schema(tenant).await?);
-        ctx.request_id = format!("drive-deliver-{}", Uuid::now_v7());
         let _ = k.remove_file(&ctx, c).await;
     }
     Ok(())

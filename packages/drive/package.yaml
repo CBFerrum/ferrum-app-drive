@@ -57,6 +57,8 @@ handover:
   - {entity: DriveFolder, field: owner}
   - {entity: DriveFolder, field: members.member}
 export_tables: [drive_access_request, drive_doc_image]
+# What an agent's call of Drive's own tables is (docs/guides/06): none moves money; all are Drive's bookkeeping or what it made.
+plain_tables: [drive_wopi_lock, drive_presence, drive_access_request, drive_doc_words, drive_doc_image, drive_derivative, drive_derived_text]
 # What other apps hear of files (docs/guides/06): ids and facts only, never a name or a person.
 events:
   - name: file_changed

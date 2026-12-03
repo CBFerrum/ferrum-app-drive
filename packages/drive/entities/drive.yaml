@@ -4,6 +4,7 @@
   kind: settings
   module: drive
   description: "Upload limits, default quotas, trash retention, version history and public-link policy for the whole workspace."
+  agent: {money: false, decides: true, sends: false}
   fields:
     - {name: max_upload_mb, type: int, label: Largest Upload (MB), default: 25, min: 1, max: 1024, required: true,
        description: "Largest file accepted per upload, new version or online edit; the server's own limit (32 MB unless its operator raised it) applies too"}
@@ -36,6 +37,7 @@
     A person's Drive: their personal folders and quota. Every Drive operation is an action on your own space (create it with an empty
     record if you have none); actions name the folders and files they work on in their parameters and are checked against Drive's
     sharing rules: your own folders, team folders you belong to, and items shared with you or your roles.
+  agent: {money: false, decides: false, sends: false}
   fields:
     - {name: owner, type: email, required: true, unique: true, in_list: true, description: "The person this space belongs to (empty: you)"}
     - {name: full_name, type: data, read_only: true, in_list: true}
@@ -162,6 +164,7 @@
         returns: {type: object, properties: {file: {type: string}, name: {type: string}, version: {type: integer}, content_type: {type: string},
                   size: {type: integer}, sha256: {type: [string, "null"]}, content_base64: {type: string}, text: {type: [string, "null"]}}}
         completion: "The file's content (5 MB at most), as text too when it is text, and the download is in its activity"
+        agent: {money: false, destructive: false, decides: false}
     - name: list_shares
       label: Who Has Access
       permission: read
@@ -218,6 +221,7 @@
         effect: transactional_action
         returns: {type: object, properties: {id: {type: string}, name: {type: string}, version: {type: integer}, size: {type: integer}, content_type: {type: string}}}
         completion: "A new file (or, with replace, a new version of the one of that name) stored, charged to the folder's space or team folder"
+        agent: {money: false, destructive: false, decides: false}
     - name: upload_version
       label: Upload New Version
       permission: read
@@ -230,6 +234,7 @@
         effect: transactional_action
         returns: {type: object, properties: {id: {type: string}, version: {type: integer}, size: {type: integer}}}
         completion: "The content is the file's newest version (Edit access; not while someone else has it checked out or open in an editor)"
+        agent: {money: false, destructive: false, decides: false}
     - name: adopt
       label: Add a Stored File
       permission: read
@@ -243,6 +248,7 @@
         effect: transactional_action
         returns: {type: object, properties: {id: {type: string}, name: {type: string}, size: {type: integer}, version: {type: integer}}}
         completion: "The stored file is a Drive file in the folder (or, with replace, a new version of the same-named one), charged to the folder's space or team folder"
+        agent: {money: false, destructive: false, decides: false}
     - name: editor_lock
       label: Browser Editor Lock
       permission: read
@@ -255,6 +261,7 @@
         effect: transactional_action
         returns: {type: object, properties: {lock_seconds: {type: integer}, released: {type: boolean}}}
         completion: "The browser editor session keeps the file for another 30 minutes (Edit access), or lets it go"
+        agent: {money: false, destructive: false, decides: false}
     - name: create_folder
       label: New Folder
       permission: read
@@ -267,6 +274,7 @@
         effect: transactional_action
         returns: {type: object, properties: {id: {type: string}, name: {type: string}, parent: {type: string}}}
         completion: "A new folder in the folder given; a taken name is numbered unless fail is asked"
+        agent: {money: false, destructive: false, decides: false}
     - name: create_team_folder
       label: New Team Folder
       permission: read
@@ -286,6 +294,7 @@
         effect: transactional_action
         returns: {type: object, properties: {folder: {type: object}, members: {type: array}}}
         completion: "A team folder with its members, each told (Drive administrators only)"
+        agent: {money: false, destructive: false, decides: true}
     - name: add_team_member
       label: Add Team Member
       permission: read
@@ -297,6 +306,7 @@
         effect: transactional_action
         returns: {type: object, properties: {folder: {type: string}, members: {type: array}}}
         completion: "The person is a member of the team folder in that role, and is told (Manage access)"
+        agent: {money: false, destructive: false, decides: true}
     - name: remove_team_member
       label: Remove Team Member
       permission: read
@@ -307,6 +317,7 @@
         effect: transactional_action
         returns: {type: object, properties: {folder: {type: string}, members: {type: array}}}
         completion: "The person is no longer a member of the team folder (Manage access)"
+        agent: {money: false, destructive: false, decides: true}
     - name: set_team_quota
       label: Set Team Folder Quota
       permission: read
@@ -317,6 +328,7 @@
         effect: transactional_action
         returns: {type: object, properties: {folder: {type: string}, quota_mb: {type: integer}}}
         completion: "The team folder's quota is set (Drive administrators only)"
+        agent: {money: false, destructive: false, decides: true}
     - name: rename
       label: Rename
       permission: read
@@ -327,6 +339,7 @@
         effect: transactional_action
         returns: {type: object, properties: {id: {type: string}, name: {type: string}}}
         completion: "The item has the new name; a name taken in its folder is refused (Edit access; Manage for a team folder)"
+        agent: {money: false, destructive: false, decides: false}
     - name: set_colour
       label: Folder Colour
       permission: read
@@ -337,6 +350,7 @@
         effect: transactional_action
         returns: {type: object, properties: {id: {type: string}, colour: {type: [string, "null"]}}}
         completion: "The folder shows in that colour (Edit access)"
+        agent: {money: false, destructive: false, decides: false}
     - name: move
       label: Move
       permission: read
@@ -347,6 +361,7 @@
         effect: transactional_action
         returns: {type: object, properties: {id: {type: string}, parent: {type: string}}}
         completion: "The item is in the folder given, with everything in it; to another space or team folder its bytes move to that quota (Manage access)"
+        agent: {money: false, destructive: false, decides: false}
     - name: set_focal_point
       label: Set Focal Point
       permission: read
@@ -358,6 +373,7 @@
         effect: transactional_action
         returns: {type: object, properties: {file: {type: string}, focal_x: {type: [number, "null"]}, focal_y: {type: [number, "null"]}}}
         completion: "The picture's covers are centred there from now on (Edit access, pictures only); both empty clears it. Variants already made are not changed"
+        agent: {money: false, destructive: false, decides: false}
     - name: copy
       label: Copy
       permission: read
@@ -369,6 +385,7 @@
         effect: transactional_action
         returns: {type: object, properties: {id: {type: string}, name: {type: string}}}
         completion: "A copy of the file, or of the folder with what is in it out of the trash (current versions), in the folder given"
+        agent: {money: false, destructive: false, decides: false}
     - name: trash
       label: Move to Trash
       permission: read
@@ -378,6 +395,7 @@
         effect: transactional_action
         returns: {type: object, properties: {id: {type: string}, trashed: {type: boolean}}}
         completion: "The item and everything in it are in the trash, out of every list, search and public link until restored"
+        agent: {money: false, destructive: false, decides: false}
     - name: restore
       label: Restore from Trash
       permission: read
@@ -387,6 +405,7 @@
         effect: transactional_action
         returns: {type: object, properties: {id: {type: string}, name: {type: string}}}
         completion: "The item is back where it was, renamed when its name was taken meanwhile"
+        agent: {money: false, destructive: false, decides: false}
     - name: delete_forever
       label: Delete Forever
       permission: read
@@ -397,6 +416,7 @@
         effect: transactional_action
         returns: {type: object, properties: {deleted: {type: string}, freed_bytes: {type: integer}}}
         completion: "The item and everything in it are gone for good, with their stored bytes; the quota is refunded (Manage access)"
+        agent: {money: false, destructive: true, decides: false}
     - name: empty_trash
       label: Empty Trash
       permission: read
@@ -407,6 +427,7 @@
         effect: transactional_action
         returns: {type: object, properties: {deleted: {type: integer}, freed_bytes: {type: integer}, more: {type: boolean}, stayed: {type: integer}}}
         completion: "What the caller manages in the trash is deleted for good, 200 items at most a call (more says to call again); an item under a legal hold or kept by a retention policy stays in the trash, and stayed says how many"
+        agent: {money: false, destructive: true, decides: false}
     - name: transfer_ownership
       label: Transfer Ownership
       permission: read
@@ -430,6 +451,7 @@
         effect: transactional_action
         returns: {type: object, properties: {id: {type: string}, locked_by: {type: string}}}
         completion: "The file is checked out to the caller: nobody else changes it until it is checked in"
+        agent: {money: false, destructive: false, decides: false}
     - name: check_in
       label: Check In
       permission: read
@@ -443,6 +465,7 @@
         effect: transactional_action
         returns: {type: object, properties: {id: {type: string}, locked_by: {type: [string, "null"]}}}
         completion: "The file is checked in, with a new version when content was given"
+        agent: {money: false, destructive: false, decides: false}
     - name: restore_version
       label: Restore Version
       permission: read
@@ -458,6 +481,7 @@
         returns: {type: object, properties: {id: {type: string}, name: {type: string}, version: {type: integer}, file: {type: string, format: uuid},
                   restored_from: {type: integer}, kept_as: {type: [integer, "null"]}, unchanged: {type: boolean}}}
         completion: "The version's content is the file's newest version; for a document edited live, a copy beside it, or, with in_place, the document's own text with the text before kept as a version"
+        agent: {money: false, destructive: false, decides: false}
     - name: keep_version
       label: Name or Keep Version
       permission: read
@@ -470,6 +494,7 @@
         effect: transactional_action
         returns: {type: object, properties: {file: {type: string}, version: {type: integer}, kept: {type: boolean}, label: {type: [string, "null"]}}}
         completion: "The version has the name given and is kept for good or not, as asked (Edit access)"
+        agent: {money: false, destructive: false, decides: false}
     - name: share
       label: Share
       permission: read
@@ -483,6 +508,7 @@
         effect: transactional_action
         returns: {type: object, properties: {id: {type: string}, permission: {type: string}, expires_at: {type: [string, "null"]}}}
         completion: "The person or role has the item, and what is in it, at that level until then, and is told (Manage access)"
+        agent: {money: false, destructive: false, decides: true}
     - name: unshare
       label: Stop Sharing
       permission: read
@@ -495,6 +521,7 @@
         effect: transactional_action
         returns: {type: object, properties: {removed: {type: string}}}
         completion: "The share is gone: leaving needs only to see the item, removing anyone else's needs Manage access"
+        agent: {money: false, destructive: false, decides: true}
     - name: create_link
       label: Create Public Link
       permission: read
@@ -511,6 +538,7 @@
         returns: {type: object, properties: {id: {type: string}, token: {type: string}, url: {type: string}, page: {type: string}, access: {type: string},
                   expires_at: {type: [string, "null"]}, has_password: {type: boolean}}}
         completion: "A public link to the item within the workspace's rules; its token is in this answer only (Manage access)"
+        agent: {money: false, destructive: false, decides: true}
         answer_once: {fields: [token, url, page], then: "Revoke it and create a new link"}
     - name: revoke_link
       label: Revoke Public Link
@@ -521,6 +549,7 @@
         effect: transactional_action
         returns: {type: object, properties: {link: {type: string}, revoked: {type: boolean}}}
         completion: "The link opens nothing any more (Manage access to its item)"
+        agent: {money: false, destructive: false, decides: true}
     - name: star
       label: Star
       permission: read
@@ -530,6 +559,7 @@
         effect: transactional_action
         returns: {type: object, properties: {item: {type: string}, starred: {type: boolean}}}
         completion: "The item is among the caller's starred"
+        agent: {money: false, destructive: false, decides: false}
     - name: unstar
       label: Unstar
       permission: read
@@ -539,6 +569,7 @@
         effect: transactional_action
         returns: {type: object, properties: {item: {type: string}, starred: {type: boolean}}}
         completion: "The item is no longer among the caller's starred"
+        agent: {money: false, destructive: false, decides: false}
     - name: add_comment
       label: Comment
       permission: read
@@ -553,6 +584,7 @@
         effect: transactional_action
         returns: {type: object, properties: {id: {type: string}, file: {type: string}, author: {type: [string, "null"]}, mentioned: {type: array}}}
         completion: "The comment is on the file (Comment access); those mentioned who may see the file, a thread's starter and the owner are told"
+        agent: {money: false, destructive: false, decides: false}
     - name: resolve_comment
       label: Resolve Comment
       permission: read
@@ -563,6 +595,7 @@
         effect: transactional_action
         returns: {type: object, properties: {comment: {type: string}, resolved: {type: boolean}}}
         completion: "The thread is resolved or open again (Comment access)"
+        agent: {money: false, destructive: false, decides: false}
     - name: delete_comment
       label: Delete Comment
       permission: read
@@ -572,6 +605,7 @@
         effect: transactional_action
         returns: {type: object, properties: {deleted: {type: string}}}
         completion: "The comment is gone, with its replies when it starts a thread (its author, or Manage access)"
+        agent: {money: false, destructive: true, decides: false}
     - name: request_access
       label: Request Access
       permission: read
@@ -582,6 +616,7 @@
         effect: transactional_action
         returns: {type: object, properties: {requested: {type: boolean}, has_access: {type: boolean}}}
         completion: "The item's owner, or a team folder's managers, are asked to share it, once a day; the answer never says whether the item exists"
+        agent: {money: false, destructive: false, decides: false}
     - name: create_document
       label: New Document
       permission: read
@@ -594,6 +629,7 @@
         effect: transactional_action
         returns: {type: object, properties: {id: {type: string}, name: {type: string}, content_type: {type: string}}}
         completion: "A new document edited live, from the Markdown given, in the folder given (Edit access)"
+        agent: {money: false, destructive: false, decides: false}
     - name: read_document
       label: Read Document
       permission: read
@@ -606,6 +642,7 @@
         returns: {type: object, properties: {file: {type: string}, name: {type: string}, version: {type: integer}, format: {type: string},
                   content: {type: string}, not_carried: {type: array}}}
         completion: "The document's text as its editors left it, or as one of its versions was, in the format asked; the read is in its activity"
+        agent: {money: false, destructive: false, decides: false}
     - name: append_to_document
       label: Add to Document
       permission: read
@@ -616,6 +653,7 @@
         effect: transactional_action
         returns: {type: object, properties: {file: {type: string}, appended: {type: boolean}, change: {type: integer}}}
         completion: "The Markdown is at the end of the document, as a change everyone who has it open sees at once (Edit access)"
+        agent: {money: false, destructive: false, decides: false}
     - name: list_templates
       label: Templates
       permission: read
@@ -637,6 +675,7 @@
         effect: transactional_action
         returns: {type: object, properties: {id: {type: string}, name: {type: string}}}
         completion: "A new Office file made from the template, in the folder given (Edit access)"
+        agent: {money: false, destructive: false, decides: false}
     - name: save_as_template
       label: Save as Template
       permission: read
@@ -649,6 +688,7 @@
         effect: transactional_action
         returns: {type: object, properties: {id: {type: string}, kind: {type: string}, title: {type: string}}}
         completion: "The workspace has the file's current version as a template of its own (Drive administrators only)"
+        agent: {money: false, destructive: false, decides: false}
     - name: delete_template
       label: Delete Template
       permission: read
@@ -659,6 +699,7 @@
         effect: transactional_action
         returns: {type: object, properties: {deleted: {type: string}}}
         completion: "The workspace's template is gone; files made from it stay (Drive administrators only)"
+        agent: {money: false, destructive: true, decides: false}
   list: {columns: [owner, full_name, quota_mb, used_bytes], sort: owner asc}
 
 - name: DriveTeamMember
@@ -676,6 +717,7 @@
   title_field: name
   search_fields: [name]
   description: "A folder in someone's space or a team folder. Changed only through Drive's actions; administrators can read every folder here."
+  agent: {money: false, decides: false, sends: false}
   fields:
     - {name: name, type: data, required: true, max_length: 255, in_list: true}
     - {name: parent, type: link, to: DriveFolder, in_list: true, in_filter: true, description: "Empty for the top folder of a space or a team folder"}
@@ -703,6 +745,7 @@
   title_field: name
   search_fields: [name]
   description: "A file and its current version. Changed only through Drive's actions; administrators can read every file here."
+  agent: {money: false, decides: false, sends: false}
   fields:
     - {name: name, type: data, required: true, max_length: 255, in_list: true}
     - {name: folder, type: link, to: DriveFolder, required: true, in_list: true, in_filter: true}
@@ -754,6 +797,7 @@
   kind: master
   module: drive
   description: "One stored version of a file. Restoring an old version adds it again as the newest version."
+  agent: {money: false, decides: false, sends: false}
   fields:
     - {name: file, type: link, to: DriveFile, required: true, on_delete: cascade, in_list: true, in_filter: true}
     - {name: version_no, type: int, label: Version, required: true, min: 1, in_list: true}
@@ -773,6 +817,7 @@
   kind: master
   module: drive
   description: "Access to a file, or to a folder and everything in it, for one person (email) or everyone holding a role, optionally until a moment."
+  agent: {money: false, decides: true, sends: false}
   fields:
     - {name: file, type: link, to: DriveFile, on_delete: cascade, in_list: true, in_filter: true}
     - {name: folder, type: link, to: DriveFolder, on_delete: cascade, in_list: true, in_filter: true}
@@ -791,6 +836,7 @@
   kind: master
   module: drive
   description: "A public link: anyone holding its token may view (or download) the file or folder until it expires, is revoked or runs out of downloads."
+  agent: {money: false, decides: true, sends: false}
   fields:
     - {name: file, type: link, to: DriveFile, on_delete: cascade, in_list: true, in_filter: true}
     - {name: folder, type: link, to: DriveFolder, on_delete: cascade, in_list: true, in_filter: true}
@@ -828,6 +874,7 @@
   module: drive
   title_field: item_name
   description: "What happened to files and folders, by whom: uploads, downloads, moves, shares, public-link access and deletions."
+  agent: {money: false, decides: false, sends: false}
   fields:
     - {name: file, type: link, to: DriveFile, on_delete: set_null, in_filter: true}
     - {name: folder, type: link, to: DriveFolder, on_delete: set_null, in_filter: true}
@@ -842,6 +889,7 @@
   kind: master
   module: drive
   description: "A comment on a file, by someone with at least comment access: on the file, on a range of a live document's text (anchor and quote), or a reply in a thread."
+  agent: {money: false, decides: false, sends: false}
   fields:
     - {name: file, type: link, to: DriveFile, required: true, on_delete: cascade, in_list: true, in_filter: true}
     - {name: author, type: email, read_only: true, in_list: true}
@@ -857,6 +905,7 @@
   label: Drive Star
   kind: master
   module: drive
+  agent: {money: false, decides: false, sends: false}
   fields:
     - {name: email, type: email, required: true, in_list: true}
     - {name: file, type: link, to: DriveFile, on_delete: cascade, in_list: true}
@@ -871,6 +920,7 @@
   title_field: title
   search_fields: [title, category]
   description: "A template for new documents, spreadsheets or presentations, saved by a Drive administrator from a file: a copy of the file as it was then. Changed only through Drive's actions."
+  agent: {money: false, decides: false, sends: false}
   fields:
     - {name: title, type: data, required: true, max_length: 140, in_list: true}
     - {name: file_kind, label: Kind, type: select, read_only: true, in_list: true, in_filter: true, options: [docx, xlsx, pptx, odt, ods, odp]}
@@ -905,6 +955,7 @@
   module: drive
   title_field: preset_name
   description: "A named size, shape and format for pictures: asked for by its name in an address or by another app."
+  agent: {money: false, decides: false, sends: false}
   fields:
     - {name: preset_name, type: data, required: true, unique: true, max_length: 40, in_list: true, description: "Lower-case letters, digits and -"}
     - {name: width, type: int, min: 64, max: 3840, in_list: true}
@@ -924,6 +975,7 @@
     a video's poster, a web copy or its subtitles. Made once per file version and kind; told by the event
     drive.derivative_ready, read with the action result.
   owner_fields: [requested_by]
+  agent: {money: false, decides: false, sends: false}
   fields:
     - {name: source, type: data, required: true, max_length: 36, in_list: true, description: "The stored file's id (what /files/<id> names)"}
     - {name: kind, type: select, required: true, in_list: true, in_filter: true,
@@ -956,4 +1008,5 @@
         effect: transactional_action
         returns: {type: object, properties: {id: {type: string}, state: {type: string}}}
         completion: "The result is queued to be made again; refused while it is being made"
+        agent: {money: false, destructive: false, decides: false}
   list: {columns: [source, kind, state, requested_by, created_at], sort: created_at desc}
