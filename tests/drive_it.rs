@@ -1468,7 +1468,7 @@ async fn scenario() {
         t.consistent().await;
     }
 
-    // ───────────── S7-D4: WebDAV ─────────────
+    // ───────────── S7-D4: WebDAV (every call through Drive's site as the person, path `dav/...`) ─────────────
     {
         let dav = |who: &U, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]| {
             let (t, ctx, method, path, body) = (&t, who.ctx.clone(), method.to_string(), path.to_string(), body.to_vec());
@@ -1478,67 +1478,104 @@ async fn scenario() {
                 t.site(Some(&ctx), &method, &path, &[], &h, body).await
             }
         };
-        let body = |r: ferrum_kernel::SiteResponse| String::from_utf8_lossy(&r.body).to_string();
-        // propfind_lists_only_what_the_person_sees: the three collections, the person's own folder, nothing of others'
+        let body = |r: &ferrum_kernel::SiteResponse| String::from_utf8_lossy(&r.body).to_string();
+        let file_id = |name: &'static str, owner: &'static str| {
+            let k = k.clone();
+            async move {
+                let mut tx = k.db.tenant_tx(tenant).await.unwrap();
+                let id: Uuid = sqlx::query_scalar("select id from e_drive_file where tenant_id = $1 and name = $2 and owner = $3 and not trashed")
+                    .bind(tenant)
+                    .bind(name)
+                    .bind(owner)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .unwrap();
+                tx.commit().await.unwrap();
+                id
+            }
+        };
+        let lock_body: &[u8] =
+            b"<?xml version=\"1.0\"?><D:lockinfo xmlns:D=\"DAV:\"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockinfo>";
+        // propfind_lists_only_what_the_person_sees
+        let shared_dir = t.folder(&alice, alice.root, "Dav Shared").await;
+        let private_dir = t.folder(&alice, alice.root, "Dav Private Names").await;
+        t.ok(&alice, "share", json!({"item": shared_dir, "email": "bob@acme.test", "permission": "Edit"})).await;
         let top = dav(&bob, "PROPFIND", "/dav/", &[("depth", "1")], b"").await.expect("the top");
-        let listing = body(top);
-        assert!(["My Folders", "Team Folders", "Shared With Me"].iter().all(|n| listing.contains(n)), "{listing}");
+        let listing = body(&top);
+        assert!(["My Drive", "Team folders", "Shared with me"].iter().all(|n| listing.contains(n)), "{listing}");
+        let shared = dav(&bob, "PROPFIND", "/dav/Shared with me", &[("depth", "1")], b"").await.expect("shared with me");
+        let listing = body(&shared);
+        assert!(listing.contains("Dav Shared") && !listing.contains("Dav Private Names"), "only what was shared: {listing}");
+        let _ = private_dir;
         // depth_infinity_is_refused
         let refused = dav(&bob, "PROPFIND", "/dav/", &[("depth", "infinity")], b"").await.expect("answered");
         assert_eq!(refused.status, 403);
-        assert!(body(refused).contains("propfind-finite-depth"));
-        // put_new_and_put_version, get_streams_with_etag
-        let made = dav(&bob, "PUT", "/dav/My%20Folders/dav-note.txt", &[], b"first words").await.expect("a new file");
+        assert!(body(&refused).contains("propfind-finite-depth"));
+        // put_new_and_put_version, get_streams_with_ranges_and_etag
+        let made = dav(&bob, "PUT", "/dav/My Drive/a.txt", &[], b"first words").await.expect("a new file");
         assert!(made.status == 201 || made.status == 204, "{}", made.status);
-        let id = {
-            let mut tx = k.db.tenant_tx(tenant).await.unwrap();
-            let id: Uuid = sqlx::query_scalar("select id from e_drive_file where tenant_id = $1 and name = 'dav-note.txt' and owner = 'bob@acme.test'")
-                .bind(tenant)
-                .fetch_one(&mut *tx)
-                .await
-                .unwrap();
-            tx.commit().await.unwrap();
-            id
-        };
-        dav(&bob, "PUT", "/dav/My%20Folders/dav-note.txt", &[], b"second words").await.expect("a new version");
-        assert_eq!(t.scalar("select count(*) from e_drive_file_version where tenant_id = $1 and file = $2", Some(id)).await, 2);
-        let got = dav(&bob, "GET", "/dav/My%20Folders/dav-note.txt", &[], b"").await.expect("the file");
-        assert!(got.headers.iter().any(|(n, _)| n == "etag"), "an ETag");
-        // nobody else lists or reads it
-        assert!(dav(&frank, "GET", "/dav/My%20Folders/dav-note.txt", &[], b"").await.is_err(), "not frank's: his own folder has no such file");
+        dav(&bob, "PUT", "/dav/My%20Drive/a.txt", &[], b"second words").await.expect("a new version");
+        let a = file_id("a.txt", "bob@acme.test").await;
+        assert_eq!(t.scalar("select version_no::bigint from e_drive_file where tenant_id = $1 and id = $2", Some(a)).await, 2, "one file, two versions");
+        let got = dav(&bob, "GET", "/dav/My Drive/a.txt", &[], b"").await.expect("the file");
+        assert_eq!(body(&got), "second words");
+        let etag = header(&got, "etag").expect("an ETag").to_string();
+        assert!(etag.starts_with('"') && etag.len() == 66, "the quoted sha256: {etag}");
+        assert_eq!(dav(&bob, "GET", "/dav/My Drive/a.txt", &[("if-none-match", &etag)], b"").await.expect("not modified").status, 304);
+        // put_past_quota_is_507
+        k.update(&erin.ctx, "DriveSpace", bob.space, obj(json!({"quota_mb": 1})), None).await.expect("a small quota");
+        let big = dav(&bob, "PUT", "/dav/My Drive/big.bin", &[], &vec![7u8; 1_100_000]).await.expect("answered");
+        assert_eq!(big.status, 507, "past the quota");
+        assert_eq!(t.scalar("select count(*) from e_drive_file where tenant_id = $1 and name = 'big.bin' and $2::uuid is null", None).await, 0, "no file row");
+        k.update(&erin.ctx, "DriveSpace", bob.space, obj(json!({"quota_mb": 5120})), None).await.expect("the quota back");
+        // delete_goes_to_the_trash, also when the item is under a legal hold
+        dav(&bob, "PUT", "/dav/My Drive/held.txt", &[], b"evidence").await.expect("put");
+        let held = file_id("held.txt", "bob@acme.test").await;
+        let hold = k.place_legal_hold(&admin, None, Some(("DriveFile", held)), "dav").await.expect("a hold");
+        dav(&bob, "DELETE", "/dav/My Drive/held.txt", &[], b"").await.expect("deleted");
+        assert_eq!(t.scalar("select count(*) from e_drive_file where tenant_id = $1 and id = $2 and trashed", Some(held)).await, 1, "trashed, not purged");
+        let trash = t.ok(&bob, "list_trash", json!({})).await;
+        assert!(trash["items"].as_array().unwrap().iter().any(|i| uid(i) == held), "recoverable from the trash");
+        k.release_legal_hold(&admin, hold).await.expect("release");
+        // move_across_spaces_needs_manage
+        dav(&alice, "PUT", "/dav/My Drive/Dav Shared/m.txt", &[], b"to move").await.expect("alice puts");
+        let denied =
+            dav(&bob, "MOVE", "/dav/Shared with me/Dav Shared/m.txt", &[("destination", "/api/dav/drive/My Drive/m.txt")], b"").await.expect("answered");
+        assert_eq!(denied.status, 403, "Edit is not Manage across spaces");
+        let moved = dav(&alice, "MOVE", "/dav/My Drive/Dav Shared/m.txt", &[("destination", "/api/dav/drive/My Drive/m.txt")], b"").await.expect("answered");
+        assert_eq!(moved.status, 201, "the owner may");
         // lock_excludes_the_online_editor_and_back; expired_lock_is_ignored
-        let locked = dav(
-            &bob,
-            "LOCK",
-            "/dav/My%20Folders/dav-note.txt",
-            &[("timeout", "Second-600")],
-            b"<?xml version=\"1.0\"?><D:lockinfo xmlns:D=\"DAV:\"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockinfo>",
-        )
-        .await
-        .expect("a lock");
-        assert_eq!(locked.status, 200, "{}", body(locked));
+        t.ok(&bob, "share", json!({"item": a, "email": "alice@acme.test", "permission": "Edit"})).await;
+        let locked = dav(&bob, "LOCK", "/dav/My Drive/a.txt", &[("timeout", "Second-600")], lock_body).await.expect("a lock");
+        assert_eq!(locked.status, 200, "{}", body(&locked));
         assert_eq!(
-            t.scalar("select count(*) from drive_wopi_lock where tenant_id = $1 and file = $2 and lock like 'dav:%'", Some(id)).await,
+            t.scalar("select count(*) from drive_wopi_lock where tenant_id = $1 and file = $2 and lock like 'dav:%'", Some(a)).await,
             1,
             "one row for every way of editing"
         );
-        assert_eq!(code(&t.no(&bob, "check_out", json!({"file": id})).await), "conflict", "the editors wait");
-        t.exec("update drive_wopi_lock set expires_at = now() - interval '1 minute' where tenant_id = $1 and file = $2", id).await;
-        dav(&bob, "PUT", "/dav/My%20Folders/dav-note.txt", &[], b"after the lock lapsed").await.expect("an expired lock is ignored");
-        // mkcol, move, delete_goes_to_the_trash; names the systems make are refused
-        dav(&bob, "MKCOL", "/dav/My%20Folders/Dav%20Dir", &[], b"").await.expect("a folder");
-        dav(&bob, "MOVE", "/dav/My%20Folders/dav-note.txt", &[("destination", "/api/dav/drive/My%20Folders/Dav%20Dir/moved.txt")], b"").await.expect("moved");
-        assert_eq!(t.scalar("select count(*) from e_drive_file where tenant_id = $1 and id = $2 and name = 'moved.txt'", Some(id)).await, 1);
-        assert!(
-            dav(&bob, "PUT", "/dav/My%20Folders/.DS_Store", &[], b"x").await.map(|r| r.status >= 400).unwrap_or(true),
-            "the systems' own files are refused"
-        );
-        dav(&bob, "DELETE", "/dav/My%20Folders/Dav%20Dir/moved.txt", &[], b"").await.expect("deleted");
-        assert_eq!(
-            t.scalar("select count(*) from e_drive_file where tenant_id = $1 and id = $2 and trashed", Some(id)).await,
-            1,
-            "into Drive's trash, recoverable"
-        );
+        let e = t.no(&alice, "upload_version", json!({"file": a, "text": "while locked"})).await;
+        assert!(e.to_string().contains("WebDAV client"), "the editors wait and say why: {e}");
+        t.exec("update drive_wopi_lock set expires_at = now() - interval '1 minute' where tenant_id = $1 and file = $2", a).await;
+        t.ok(&alice, "upload_version", json!({"file": a, "text": "after the lock lapsed"})).await;
+        // ... and the reverse: an editor's lock refuses a LOCK
+        t.exec("insert into drive_wopi_lock (tenant_id, file, lock, expires_at, holder) values ($1, $2, 'browser:x', now() + interval '10 minutes', 'alice@acme.test') on conflict (tenant_id, file) do update set lock = excluded.lock, expires_at = excluded.expires_at, holder = excluded.holder", a).await;
+        assert_eq!(dav(&bob, "LOCK", "/dav/My Drive/a.txt", &[], lock_body).await.expect("answered").status, 423);
+        t.exec("delete from drive_wopi_lock where tenant_id = $1 and file = $2", a).await;
+        // lock_on_unmapped_name_creates_an_empty_file
+        let made = dav(&bob, "LOCK", "/dav/My Drive/new-from-lock.docx", &[], lock_body).await.expect("a lock on a free name");
+        assert_eq!(made.status, 200, "{}", body(&made));
+        let fresh = file_id("new-from-lock.docx", "bob@acme.test").await;
+        assert_eq!(t.scalar("select size::bigint from e_drive_file where tenant_id = $1 and id = $2", Some(fresh)).await, 0, "an empty file");
+        // a_view_only_person_cannot_put
+        let theirs = uid(&t.ok(&alice, "upload", json!({"name": "view-only.txt", "text": "mine"})).await);
+        t.ok(&alice, "share", json!({"item": theirs, "email": "bob@acme.test", "permission": "View"})).await;
+        let refused = dav(&bob, "PUT", "/dav/Shared with me/view-only.txt", &[], b"overwritten").await.expect("answered");
+        assert_eq!(refused.status, 403);
+        assert_eq!(t.scalar("select version_no::bigint from e_drive_file where tenant_id = $1 and id = $2", Some(theirs)).await, 1, "version count unchanged");
+        // mkcol, and the names the systems make are refused
+        assert!(matches!(dav(&bob, "MKCOL", "/dav/My Drive/Dav Dir", &[], b"").await.map(|r| r.status), Ok(201)));
+        assert!(dav(&bob, "PUT", "/dav/My Drive/.DS_Store", &[], b"x").await.map(|r| r.status >= 400).unwrap_or(true), "the systems' own files are refused");
+        t.consistent().await;
     }
 
     // ───────────── public links ─────────────

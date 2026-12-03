@@ -28,7 +28,7 @@ const MOST_ENTRIES: i64 = 10_000;
 /// The longest a lock lasts, and what it lasts when none is asked.
 const LOCK_MAX: u64 = 3600;
 const LOCK_DEFAULT: u64 = 1800;
-const GROUPS: [&str; 3] = ["My Folders", "Team Folders", "Shared With Me"];
+const GROUPS: [&str; 3] = ["My Drive", "Team folders", "Shared with me"];
 /// Names the operating systems make by themselves: refused, they carry on without them.
 fn noise(name: &str) -> bool {
     name.starts_with("._") || matches!(name, ".DS_Store" | "Thumbs.db" | "desktop.ini")
@@ -43,6 +43,30 @@ fn fs_err(e: Error) -> FsError {
         Error::Invalid(m) if m.contains("larger than") || m.contains("too large") => FsError::TooLarge,
         _ => FsError::GeneralFailure,
     }
+}
+
+/// A path segment as the platform hands it (percent-encoded or not), as its name.
+fn decoded(s: &str) -> String {
+    let b = s.as_bytes();
+    let (mut out, mut i) = (Vec::new(), 0);
+    while i < b.len() {
+        match (b[i], b.get(i + 1..i + 3).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok())) {
+            (b'%', Some(v)) => {
+                out.push(v);
+                i += 3;
+            }
+            (c, _) => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// A name as an address: everything but letters, digits and `-_.~` percent-encoded.
+fn encoded(s: &str) -> String {
+    s.bytes().map(|c| if c.is_ascii_alphanumeric() || b"-_.~".contains(&c) { (c as char).to_string() } else { format!("%{c:02X}") }).collect()
 }
 
 /// Where a path leads.
@@ -742,7 +766,7 @@ pub async fn handle(k: &Kernel, ctx: &Ctx, req: &SiteRequest, rest: &[&str]) -> 
     }
     let fs = DriveFs::new(k.shared(), ctx.clone());
     if matches!(req.method.as_str(), "GET" | "HEAD") && !rest.is_empty() {
-        let segs: Vec<String> = rest.iter().map(|s| s.to_string()).collect();
+        let segs: Vec<String> = rest.iter().map(|s| decoded(s)).collect();
         let (mut tx, g) = fs.open_tx().await?;
         if let Some(Node::Item(item)) = fs.resolve(&mut tx, &g, &segs).await?
             && item.kind == Kind::File
@@ -750,8 +774,12 @@ pub async fn handle(k: &Kernel, ctx: &Ctx, req: &SiteRequest, rest: &[&str]) -> 
             let d = files::prepare_download(&mut tx, ctx, &g, item.id, None).await?;
             files::logged(&mut tx, ctx, &d).await?;
             tx.commit().await?;
+            let etag = format!("\"{}\"", d.sha256.clone().unwrap_or_default());
+            if header("if-none-match").is_some_and(|m| m == etag) {
+                return Ok(SiteResponse { status: 304, content_type: "text/plain".into(), headers: vec![("etag".into(), etag)], body: vec![] });
+            }
             let mut headers = vec![
-                ("etag".to_string(), format!("\"{}\"", d.sha256.clone().unwrap_or_default())),
+                ("etag".to_string(), etag),
                 ("last-modified".into(), d.file.modified_at.to_rfc2822()),
                 ("x-content-type-options".into(), "nosniff".into()),
                 ("content-disposition".into(), crate::content::disposition(false, &d.file.name)),
@@ -766,7 +794,9 @@ pub async fn handle(k: &Kernel, ctx: &Ctx, req: &SiteRequest, rest: &[&str]) -> 
         .strip_prefix("/api/dav/drive")
         .principal(files::actor(ctx).unwrap_or_default())
         .build_handler();
-    let mut builder = http::Request::builder().method(req.method.as_str()).uri(format!("/api/dav/drive/{}", rest.join("/")));
+    let mut builder = http::Request::builder()
+        .method(req.method.as_str())
+        .uri(format!("/api/dav/drive/{}", rest.iter().map(|s| encoded(&decoded(s))).collect::<Vec<_>>().join("/")));
     for (name, v) in &req.headers {
         if let Some(v) = v.as_str() {
             builder = builder.header(name.as_str(), v);
