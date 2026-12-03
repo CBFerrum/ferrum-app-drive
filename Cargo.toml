@@ -46,6 +46,10 @@ bytes = "1"
 futures-util = "0.3"
 xmltree = "0.11"
 
+[[test]]
+name = "derive_it"
+harness = false
+
 [dev-dependencies]
 ferrum-apps = { git = "https://github.com/CBFerrum/Ferrum", branch = "main" }
 tokio = { version = "1.45", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "net", "io-util"] }
