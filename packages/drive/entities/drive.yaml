@@ -149,7 +149,7 @@
         - {name: file, label: File, required: true}
       contract:
         effect: query
-        returns: {type: object, properties: {file: {type: string}, name: {type: string}, versions: {type: array, items: {type: object}}}}
+        returns: {type: object, properties: {file: {type: string}, name: {type: string}, versions: {type: array, items: {type: object}}, live_seen: {type: [integer, "null"]}}}
         completion: "The file's versions newest first, with their authors, comments, names and whether they are kept for good"
     - name: download
       label: Download
@@ -451,6 +451,8 @@
         - {name: version, label: Version, type: int, required: true}
         - {name: in_place, label: In Place, type: check,
            description: "A document edited live only: the version becomes the document's text for everyone who has it open, and the text as it was is kept as a version. Without it, a live document's version is made a new document beside it"}
+        - {name: seen, label: Last Change Seen, type: int,
+           description: "With in_place: the document's last change you were shown (list_versions answers it as live_seen; 0 for a document nobody opened live). A later change refuses the restore"}
       contract:
         effect: transactional_action
         returns: {type: object, properties: {id: {type: string}, name: {type: string}, version: {type: integer}, file: {type: string, format: uuid},

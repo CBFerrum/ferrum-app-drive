@@ -629,7 +629,14 @@ pub async fn list_versions(tx: &mut Tx, ctx: &Ctx, g: &Grants, p: &Params<'_>) -
                    "created_at": at, "current": no == f.version_no, "kept": kept, "label": label})
         })
         .collect();
-    Ok(json!({"file": f.id, "name": f.name, "versions": versions}))
+    // For a live document: the last change of its editors this list is as of (a restore in place names it, and is refused if
+    // someone typed since); null for any other file.
+    let live_seen = if crate::docs::is_live(&f) {
+        Some(ferrum_kernel::coedit::load(tx, ctx.tenant, crate::docs::PACKAGE, f.id).await?.map(|l| l.seen).unwrap_or(0))
+    } else {
+        None
+    };
+    Ok(json!({"file": f.id, "name": f.name, "versions": versions, "live_seen": live_seen}))
 }
 
 /// `restore_version`: the old content becomes the newest version (history is never rewritten). A document edited live
@@ -643,7 +650,7 @@ pub async fn restore_version(k: &Kernel, ctx: &Ctx, tx: &mut Tx, g: &Grants, p: 
     let in_place = p.flag("in_place");
     if crate::docs::is_live(&f) {
         if in_place {
-            return crate::docs::restore_in_place(k, ctx, tx, &f, no).await;
+            return crate::docs::restore_in_place(k, ctx, tx, &f, no, p.int("seen")?).await;
         }
         return crate::docs::restore_as_copy(k, ctx, tx, g, &f, no).await;
     }

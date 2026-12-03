@@ -2612,11 +2612,16 @@ async fn scenario() {
 
     {
         // drive-4: a version of a live document is put back in place, for everyone who has it open, and the text as it was is kept.
+        macro_rules! seen {
+            ($u:expr, $f:expr) => {
+                t.ok($u, "list_versions", json!({"file": $f})).await["live_seen"].as_i64().expect("a live document says its last change")
+            };
+        }
         let plan = uid(&t.ok(&alice, "create_document", json!({"title": "Plan", "markdown": "# Plan\n\nGoals"})).await);
         t.ok(&alice, "append_to_document", json!({"file": plan, "markdown": "Risks"})).await;
         let changes = t.scalar("select count(*) from coedit_update where tenant_id = $1 and doc = $2", Some(plan)).await;
         // (a) a_live_document_is_restored_in_place
-        let restored = t.ok(&alice, "restore_version", json!({"file": plan, "version": 1, "in_place": true})).await;
+        let restored = t.ok(&alice, "restore_version", json!({"file": plan, "version": 1, "in_place": true, "seen": seen!(&alice, plan)})).await;
         assert_eq!(
             (restored["restored_from"].as_i64(), restored["kept_as"].as_i64(), restored["unchanged"].as_bool()),
             (Some(1), Some(2), Some(false)),
@@ -2638,7 +2643,7 @@ async fn scenario() {
         let activity = "select count(*) from e_drive_activity where tenant_id = $1 and file = $2 and action = 'Restore Version'";
         let (logged, kept) =
             (t.scalar(activity, Some(plan)).await, t.scalar("select count(*) from e_drive_file_version where tenant_id = $1 and file = $2", Some(plan)).await);
-        let again = t.ok(&alice, "restore_version", json!({"file": plan, "version": 1, "in_place": true})).await;
+        let again = t.ok(&alice, "restore_version", json!({"file": plan, "version": 1, "in_place": true, "seen": seen!(&alice, plan)})).await;
         assert_eq!((again["unchanged"].as_bool(), again["kept_as"].is_null()), (Some(true), true), "{again}");
         assert_eq!(t.scalar(activity, Some(plan)).await, logged, "no activity");
         assert_eq!(t.scalar("select count(*) from e_drive_file_version where tenant_id = $1 and file = $2", Some(plan)).await, kept, "no version");
@@ -2647,21 +2652,57 @@ async fn scenario() {
         t.ok(&alice, "share", json!({"item": plan, "email": "bob@acme.test", "permission": "Comment"})).await;
         t.ok(&alice, "append_to_document", json!({"file": plan, "markdown": "More"})).await;
         let changes = t.scalar("select count(*) from coedit_update where tenant_id = $1 and doc = $2", Some(plan)).await;
-        assert_eq!(code(&t.no(&bob, "restore_version", json!({"file": plan, "version": 1, "in_place": true})).await), "forbidden", "commenters only read");
-        t.hidden(&frank, "restore_version", json!({"file": plan, "version": 1, "in_place": true})).await;
+        assert_eq!(
+            code(&t.no(&bob, "restore_version", json!({"file": plan, "version": 1, "in_place": true, "seen": 0})).await),
+            "forbidden",
+            "commenters only read"
+        );
+        t.hidden(&frank, "restore_version", json!({"file": plan, "version": 1, "in_place": true, "seen": 0})).await;
         assert_eq!(t.scalar("select count(*) from coedit_update where tenant_id = $1 and doc = $2", Some(plan)).await, changes, "refused: nothing changed");
         assert!(t.ok(&alice, "read_document", json!({"file": plan, "format": "text"})).await["content"].as_str().unwrap().contains("More"));
         // (e) in_place_is_for_live_documents
         let ordinary = uid(&t.upload(&alice, alice.root, "plain-check.docx", b"not a live document").await);
-        let e = t.no(&alice, "restore_version", json!({"file": ordinary, "version": 1, "in_place": true})).await;
+        let e = t.no(&alice, "restore_version", json!({"file": ordinary, "version": 1, "in_place": true, "seen": 0})).await;
         assert_eq!(code(&e), "validation_failed");
         assert!(e.to_string().contains("in_place"), "{e}");
+        // (h) a_newer_change_refuses_the_restore: someone typed after the list was read
+        t.ok(&alice, "share", json!({"item": plan, "email": "bob@acme.test", "permission": "Edit"})).await;
+        let looked = seen!(&alice, plan);
+        let versions_before = t.scalar("select count(*) from e_drive_file_version where tenant_id = $1 and file = $2", Some(plan)).await;
+        t.ok(&bob, "append_to_document", json!({"file": plan, "markdown": "Bob's words"})).await;
+        let e = t.no(&alice, "restore_version", json!({"file": plan, "version": 1, "in_place": true, "seen": looked})).await;
+        assert!(code(&e) == "conflict" && e.to_string().contains("the document changed since you looked at it"), "{e}");
+        let still = t.ok(&alice, "read_document", json!({"file": plan, "format": "text"})).await["content"].as_str().unwrap().to_string();
+        assert!(still.trim_end().ends_with("Bob's words"), "Bob's words are still there: {still}");
+        assert_eq!(
+            t.scalar("select count(*) from e_drive_file_version where tenant_id = $1 and file = $2", Some(plan)).await,
+            versions_before,
+            "no version made"
+        );
+        let now = seen!(&alice, plan);
+        assert!(now > looked, "the list moved on");
+        let done = t.ok(&alice, "restore_version", json!({"file": plan, "version": 1, "in_place": true, "seen": now})).await;
+        assert_eq!(done["unchanged"], json!(false), "{done}");
+        // (i) in_place_without_seen_is_refused
+        let e = t.no(&alice, "restore_version", json!({"file": plan, "version": 1, "in_place": true})).await;
+        assert_eq!(code(&e), "validation_failed");
+        assert!(e.to_string().contains("list_versions answers it as live_seen"), "{e}");
+        // (j) a_viewer_is_refused_by_the_platform_too: past restore_version's own Edit check, the platform asks the document's host
+        t.ok(&alice, "share", json!({"item": plan, "email": "bob@acme.test", "permission": "View"})).await;
+        {
+            let to = coedit::encode(&typed(&["anything"]));
+            let mut tx = k.db.tenant_tx(tenant).await.unwrap();
+            let e = k.replace_document(&bob.ctx, &mut tx, "drive", plan, None, &to, seen!(&alice, plan)).await.expect_err("a viewer cannot put a version back");
+            assert!(code(&e) == "forbidden" && e.to_string().contains("not put a version of it back"), "{e}");
+        }
+        // (k) list_versions_of_an_ordinary_file_says_live_seen_null
+        assert!(t.ok(&alice, "list_versions", json!({"file": ordinary})).await["live_seen"].is_null());
         // (f) a_document_never_opened_live_is_restored_from_its_version
         let cold = uid(&t.ok(&alice, "create_document", json!({"title": "Cold", "markdown": "First words"})).await);
         let second = typed(&["Second words"]);
         host.saved(&k, tenant, cold, &coedit::encode(&second), &coedit::plain_text(&second), &[alice.id]).await.unwrap();
         assert_eq!(t.scalar("select count(*) from coedit_doc where tenant_id = $1 and id = $2", Some(cold)).await, 0, "never opened live");
-        let back = t.ok(&alice, "restore_version", json!({"file": cold, "version": 1, "in_place": true})).await;
+        let back = t.ok(&alice, "restore_version", json!({"file": cold, "version": 1, "in_place": true, "seen": seen!(&alice, cold)})).await;
         assert_eq!((back["restored_from"].as_i64(), back["unchanged"].as_bool()), (Some(1), Some(false)), "{back}");
         let text = t.ok(&alice, "read_document", json!({"file": cold, "format": "text"})).await["content"].as_str().unwrap().to_string();
         assert!(text.contains("First words") && !text.contains("Second words"), "{text}");
@@ -2673,7 +2714,7 @@ async fn scenario() {
         k.update(&erin.ctx, "DriveSpace", hank.space, obj(json!({"quota_mb": 1})), None).await.expect("an administrator sets a quota");
         t.exec(&format!("update e_drive_space set used_bytes = {} where tenant_id = $1 and id = $2", 1 << 20), hank.space).await;
         let changes = t.scalar("select count(*) from coedit_update where tenant_id = $1 and doc = $2", Some(tight)).await;
-        let e = t.no(&hank, "restore_version", json!({"file": tight, "version": 1, "in_place": true})).await;
+        let e = t.no(&hank, "restore_version", json!({"file": tight, "version": 1, "in_place": true, "seen": seen!(&hank, tight)})).await;
         assert!(e.to_string().contains("storage quota exceeded"), "{e}");
         assert_eq!(
             t.scalar("select count(*) from coedit_update where tenant_id = $1 and doc = $2", Some(tight)).await,

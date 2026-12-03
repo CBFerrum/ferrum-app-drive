@@ -82,8 +82,9 @@ export function Versions({ item, act, onRestored }: { item: ItemInfo; act: Act; 
   const [naming, setNaming] = useState<Version | null>(null);
   const q = useQuery({
     queryKey: ["drive", "versions", item.id],
-    queryFn: ({ signal }) => api.get<{ versions: Version[] }>("/api/app/drive/list_versions", { file: item.id }, signal).then((r) => r.versions),
+    queryFn: ({ signal }) => api.get<{ versions: Version[]; live_seen?: number | null }>("/api/app/drive/list_versions", { file: item.id }, signal),
   });
+  const liveSeen = q.data?.live_seen ?? 0;
   // A live document's editors hold its content: an old version comes back as a document of its own.
   const live = isLiveDoc(item.name);
   const canEdit = allows(item.permission, "Edit");
@@ -102,6 +103,20 @@ export function Versions({ item, act, onRestored }: { item: ItemInfo; act: Act; 
       toast(errorMessage(e), "error");
     }
   };
+  // A live document's version put back where it is, for everyone who has it open. The last change this list was made at goes
+  // with it: if someone typed since, the server refuses with its own words and the list is read again.
+  const restoreHere = async (v: Version) => {
+    const message = tr("The document becomes this version for everyone who has it open. What it says now is kept as a version.");
+    if (!(await confirmDialog({ title: tr("Restore version {version}?", { version: v.version }), message, confirmLabel: tr("Restore here") }))) return;
+    try {
+      await act("restore_version", { file: item.id, version: v.version, in_place: true, seen: liveSeen });
+      toast(tr("Version {version} restored", { version: v.version }));
+      await refresh();
+    } catch (e) {
+      toast(errorMessage(e), "error");
+      await qc.invalidateQueries({ queryKey: ["drive", "versions", item.id] });
+    }
+  };
   const keep = async (v: Version, label: string, kept: boolean) => {
     try {
       await act("keep_version", { file: item.id, version: v.version, label, kept });
@@ -113,7 +128,7 @@ export function Versions({ item, act, onRestored }: { item: ItemInfo; act: Act; 
   };
   if (q.isLoading) return <ListSkeleton rows={3} />;
   if (q.error) return <LoadFailed error={q.error} onRetry={() => void q.refetch()} />;
-  const list = q.data ?? [];
+  const list = q.data?.versions ?? [];
   // A Drive that can keep versions says whether each is.
   const keeps = list.some((v) => v.kept !== undefined);
   const oldest = list[list.length - 1];
@@ -180,6 +195,11 @@ export function Versions({ item, act, onRestored }: { item: ItemInfo; act: Act; 
               {v.version !== item.version && canEdit && (
                 <Button size="sm" onClick={() => void restore(v)}>
                   {tr("Restore")}
+                </Button>
+              )}
+              {live && canEdit && (
+                <Button size="sm" onClick={() => void restoreHere(v)}>
+                  {tr("Restore here")}
                 </Button>
               )}
             </div>

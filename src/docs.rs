@@ -5,7 +5,7 @@
 //!
 //! Everything else about the file is Drive's: sharing, trash, comments, presence, versions. A
 //! version of a live document is restored as a copy beside it, or, with `in_place`, as the
-//! platform's one change of the document (`coedit::replace`) that everyone who has it open
+//! platform's one change of the document (`Kernel::replace_document`) that everyone who has it open
 //! receives, the text as it was kept as a version first. Uploads never replace a live document's
 //! content.
 //!
@@ -61,22 +61,34 @@ async fn system(k: &Kernel, tenant: Uuid) -> Result<Ctx> {
     Ok(ctx)
 }
 
+/// What `ctx` may do with the live document `doc`: nothing for what they cannot see or what is not a live document, read
+/// for View and Comment, write for Edit and Manage.
+async fn level_in(tx: &mut Tx, ctx: &Ctx, doc: Uuid) -> Result<DocAccess> {
+    let g = Grants::load(tx, ctx).await?;
+    let file = match tree::open_kind(tx, ctx, &g, Kind::File, doc, Level::View, false).await {
+        Ok(f) => f,
+        Err(Error::NotFound(_) | Error::Forbidden(_)) => return Ok(DocAccess::None),
+        Err(e) => return Err(e),
+    };
+    Ok(match (is_live(&file), file.level(&g) >= Level::Edit) {
+        (false, _) => DocAccess::None,
+        (true, true) => DocAccess::Write,
+        (true, false) => DocAccess::Read,
+    })
+}
+
 #[async_trait]
 impl DocHost for LiveDocs {
     async fn access(&self, k: &Kernel, ctx: &Ctx, doc: Uuid) -> Result<DocAccess> {
         let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-        let g = Grants::load(&mut tx, ctx).await?;
-        let file = match tree::open_kind(&mut tx, ctx, &g, Kind::File, doc, Level::View, false).await {
-            Ok(f) => f,
-            Err(Error::NotFound(_) | Error::Forbidden(_)) => return Ok(DocAccess::None),
-            Err(e) => return Err(e),
-        };
+        let level = level_in(&mut tx, ctx, doc).await?;
         tx.commit().await?;
-        Ok(match (is_live(&file), file.level(&g) >= Level::Edit) {
-            (false, _) => DocAccess::None,
-            (true, true) => DocAccess::Write,
-            (true, false) => DocAccess::Read,
-        })
+        Ok(level)
+    }
+
+    /// The same, in the caller's transaction (the platform asks it when a version is put back, as the person).
+    async fn access_in(&self, _k: &Kernel, ctx: &Ctx, tx: &mut Tx, doc: Uuid) -> Result<DocAccess> {
+        level_in(tx, ctx, doc).await
     }
 
     /// The current version: empty for a new document, a state for one restored or uploaded.
@@ -175,17 +187,17 @@ fn same_content(a: &[u8], b: &[u8]) -> bool {
     coedit::html(&coedit::decode(a)) == coedit::html(&coedit::decode(b))
 }
 
-/// The platform's `coedit::replace`, named in one place: this is where its arguments are given (once the platform checks
-/// the caller's right itself, it takes the context here).
-async fn replace_live(ctx: &Ctx, tx: &mut Tx, file: Uuid, initial: Option<&[u8]>, to: &[u8]) -> Result<(i64, Vec<u8>)> {
-    coedit::replace(tx, ctx.tenant, PACKAGE, file, initial, to, ctx.user).await
+/// The platform's `replace_document`, named in one place: it checks, as the person, that they may write the document, and
+/// refuses when a change later than `seen` exists (someone typed since they looked).
+async fn replace_live(k: &Kernel, ctx: &Ctx, tx: &mut Tx, file: Uuid, initial: Option<&[u8]>, to: &[u8], seen: i64) -> Result<(i64, Vec<u8>)> {
+    k.replace_document(ctx, tx, PACKAGE, file, initial, to, seen).await
 }
 
 /// `restore_version` with `in_place` of a live document (the caller has checked Edit on it): the version becomes the
 /// document's text for everyone who has it open, as one change in its own sequence, and the text as it was is kept as a
 /// version in the same transaction (it fails with it, and the replacement with both). Lock order: the file's tree, then
 /// the document's row (taken by the platform); `saved` and `append` never take them the other way round.
-pub async fn restore_in_place(k: &Kernel, ctx: &Ctx, tx: &mut Tx, f: &Item, no: i64) -> Result<Value> {
+pub async fn restore_in_place(k: &Kernel, ctx: &Ctx, tx: &mut Tx, f: &Item, no: i64, seen: Option<i64>) -> Result<Value> {
     let (object, no, ..) = files::version(tx, ctx.tenant, f, Some(no)).await?;
     let to = files::read(k, ctx, object).await?;
     tree::lock_trees(tx, ctx.tenant, &[f.top()], &[]).await?;
@@ -193,6 +205,7 @@ pub async fn restore_in_place(k: &Kernel, ctx: &Ctx, tx: &mut Tx, f: &Item, no: 
     if tree::in_trash(tx, ctx.tenant, &file).await? {
         return Err(Error::invalid("restore the document from the trash first"));
     }
+    let seen = seen.ok_or_else(|| Error::field("seen", "say the last change you were shown: list_versions answers it as live_seen"))?;
     let unchanged = |file: &Item| json!({"file": file.id, "name": file.name, "restored_from": no, "kept_as": null, "unchanged": true});
     // A document nobody has opened live yet starts from its current version.
     let opened: bool = sqlx::query_scalar("select exists (select 1 from coedit_doc where tenant_id = $1 and package = $2 and id = $3)")
@@ -213,7 +226,7 @@ pub async fn restore_in_place(k: &Kernel, ctx: &Ctx, tx: &mut Tx, f: &Item, no: 
     {
         return Ok(unchanged(&file));
     }
-    let (_, before) = replace_live(ctx, tx, file.id, initial.as_deref(), &to).await?;
+    let (_, before) = replace_live(k, ctx, tx, file.id, initial.as_deref(), &to, seen).await?;
     if same_content(&before, &to) {
         return Ok(unchanged(&file));
     }
