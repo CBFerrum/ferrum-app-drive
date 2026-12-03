@@ -414,12 +414,13 @@
       params:
         - {name: item, label: Item, required: true}
         - {name: to, label: To (Email), required: true}
-        - {name: keep_access, label: Keep Access, type: select, options: [Edit, Comment, View, None], default: Edit,
-           description: "The access you keep to it afterwards"}
+        - {name: keep_access, label: Keep Access, type: select, options: [Edit, Comment, View, None],
+           description: "The access you keep to it afterwards (Edit when not given)"}
       contract:
         effect: transactional_action
         returns: {type: object, properties: {id: {type: string}, name: {type: string}, owner: {type: string}}}
         completion: "The item and everything in it are in the new owner's space, counted in their quota; the old owner keeps the access asked for; an item in a team folder, a top folder, one being edited or one in the trash is refused"
+        agent: {money: false, destructive: false, decides: true}
     - name: check_out
       label: Check Out
       permission: read
@@ -893,6 +894,7 @@
        description: "Files not changed for this many days go to the trash; 0 = never"}
     - {name: reason, type: text, required: true, max_length: 500}
     - {name: is_active, type: check, default: true, in_list: true}
+  agent: {money: false, decides: true, sends: false}
   list: {columns: [policy_name, folder, keep_days, trash_after_days, is_active], sort: policy_name asc}
 
 - name: DriveImagePreset

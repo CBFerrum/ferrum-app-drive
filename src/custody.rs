@@ -19,11 +19,9 @@ use ferrum_kernel::{Ctx, Doc, DocHook, Error, HookCtx, Kernel, Result, Tx, notif
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-/// SQL: whether record `id` of `entity` is under a legal hold, as the platform's own guards ask it.
-// ponytail: the guard's own query, inline; once the platform's `ferrum_record_held(tenant, entity, record)` (S7-P2) is on
-// main this body is that one call.
+/// SQL: whether record `id` of `entity` is under a legal hold, as the platform's own guards ask it (S7-P2).
 fn record_held(tenant: &str, entity: &str, id: &str) -> String {
-    format!("exists (select 1 from legal_hold h where h.tenant_id = {tenant} and h.released_at is null and h.entity = '{entity}' and h.record_id = {id})")
+    format!("ferrum_record_held({tenant}, '{entity}', {id})")
 }
 
 /// SQL: the item `a` (a row of its kind's table) or a folder around it is held.
