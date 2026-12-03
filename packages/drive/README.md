@@ -272,3 +272,20 @@ malformed one. While the vault is closed, Drive neither signs nor checks them (`
 - Public links stay valid when the person who created them loses access (as in other drives):
   review an item's links with `list_links`.
 - Role shares notify nobody; email notifications need the Mail app.
+
+
+## What other apps call (File Result Requests)
+
+An app that `depends: [drive]` declares `uses` of `drive.drive_derivative_request.create` and `.result` (`version: "^0.4"`).
+
+- **create**: `{values: {source, kind, spec?, for_entity?, for_record?}}` through `Kernel::call_tx`, with a key. `source` is the
+  platform's stored-file id (for a Drive file, `stored_file` of `drive.drive_file.facts`); `kind` is text, thumbnail, preview,
+  pdf, image, poster, web_video, subtitles or ocr; `spec` is `{preset}` or `{width, height, fit, format, quality, crop}` for an
+  image (sizes 64 to 3840 from a list), `{track}` for subtitles, none otherwise. `for_entity`/`for_record` are read from an app
+  only: another record than the source's gets a copy tied to it. It answers the request record, `Done` at once when the result
+  exists. Refused: not a file of the workspace (not found), held back by the scanner, a kind not made from that type, a file
+  tied to no record with no `for_record`, more than 10,000 waiting.
+- **result**: `{id}` answers `{state, file, text, truncated, note, facts}` (text for `text` and `ocr`, at most 200,000 characters).
+- **event `drive.derivative_ready`**: `{request, kind, state: Done|Failed|Skipped, source, for_entity, for_record, result_file}`,
+  once when the request goes from waiting to final; delivered at least once, so a reader keeps events whose `for_entity` is its
+  own, reads `result`, and writes only if its record still names `source`.

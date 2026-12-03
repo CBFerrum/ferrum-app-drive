@@ -1,25 +1,30 @@
 # Changelog
 
-## 0.27.0 (written, not yet built)
+## 0.27.0
 
-Needs the platform release with the file helpers, the scan states and `Kernel::replace_document` (gapclose/q-4). Package `drive` 0.4.0.
+Needs the platform release with the file helpers, the scan states and `Kernel::replace_document`. Package `drive` 0.4.0
+(new entities File Result Request, Image Preset and Retention Policy's neighbours; new actions `set_focal_point`).
 
-- **Restore a live document's version in place.** `restore_version` takes `in_place` for a document edited live: the
-  version becomes the document's text for everyone who has it open, as one change, and the text as it was is kept as a
-  version ("Before restoring version N") in the same transaction. It answers `unchanged` when the document already says
-  that, and the action's right is Edit on the document.
+- **Put a live document's version back where it is.** `restore_version` takes `in_place` and `seen` for a document edited
+  live: the version becomes the document's text for everyone who has it open, as one change, and the text as it was is
+  kept as a version ("Before restoring version N") in the same transaction. `list_versions` answers `live_seen`; if
+  anyone typed since, the restore is refused and says so. The platform checks the right as the person.
 - **Drive makes things from files.** Every stored version of a PDF, Office file, picture or text file gets its words
-  (so search finds files by what they say, for whoever may see them) and its thumbnail made by a job, parsed in the
-  platform's confined helper process and never inside a request; the file list shows the server's thumbnail when there
-  is one. Other apps, people and agents ask through a **File Result Request** (`drive.drive_derivative_request.create`
-  and `.result`, the event `drive.derivative_ready`): text, thumbnail, preview, PDF of an Office file, a picture in a
-  size and format from a list or a named **Image Preset**, a video's poster, a web copy and subtitles (with an ffmpeg
-  the operator provides, `FERRUM_DRIVE_FFMPEG`), the words of a scanned PDF (with a Tika-compatible service,
-  `FERRUM_DRIVE_OCR_URL`). Made once per version, kind and spec. A picture's **focal point** (`set_focal_point`)
-  centres its covers. `/files/{id}/image/{spec}` serves a variant made for an address (120 a minute, 20 a version).
-- **WebDAV.** `https://<host>/api/dav/drive/` mounts Drive (`My Folders`, `Team Folders`, `Shared With Me`) in Windows,
-  macOS, Linux files apps, rclone and Mountain Duck, with an app password of scope `dav`: writes are Drive's own
-  operations (quota, names, locks, activity), delete goes to the trash, locks share one row with the editors'.
+  (search finds files by what they say, for whoever may see them) and its thumbnail, made by a job in the platform's
+  confined helper, never inside a request. Other apps, people and agents ask through a **File Result Request**
+  (`drive.drive_derivative_request.create` and `.result`; the event `drive.derivative_ready`): text, thumbnail, preview,
+  the PDF of an Office file, a picture in a size from a list or a named **Image Preset**, a video's poster, web copy and
+  subtitles (an ffmpeg the operator names, run in the helpers' sandbox), the words of a scanned PDF (a Tika-compatible
+  service). Once per version, kind and spec. Without the sandbox nothing is parsed and each result says so.
+- **Pictures by address.** `files/{id}/thumbnail`, `/preview` and `/image/{spec}` serve what was made, for whoever may view
+  the file; a picture's **focal point** (`set_focal_point`) centres its covers.
+- **WebDAV.** `https://<host>/api/dav/drive/` with an app password of scope `dav`: My Drive, Shared with me and Team folders;
+  writes are Drive's own operations (quota, names, locks, activity), delete goes to the trash, locks share one row with the
+  editors'. The litmus suite is a manual check.
+- **Screens.** Transfer ownership and Focal point in the item menu, Connect a drive and the administrator's links in the
+  rail, an Office file's preview made on first open, a banner for a file the scanner held back, scanned and searchable
+  lines in the details, the server's thumbnails in the grid.
+- **Every entity, action and table says what an agent's call of it is** (money, decisions, what it destroys).
 
 ## 0.26.0
 
