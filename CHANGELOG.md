@@ -3,7 +3,7 @@
 ## 0.27.0
 
 Needs the platform release with the file helpers, the scan states and `Kernel::replace_document`. Package `drive` 0.4.0
-(new entities File Result Request, Image Preset and Retention Policy's neighbours; new actions `set_focal_point`).
+(new entities File Result Request and Image Preset; new action `set_focal_point`; every entity and action carries its agent classes).
 
 - **Put a live document's version back where it is.** `restore_version` takes `in_place` and `seen` for a document edited
   live: the version becomes the document's text for everyone who has it open, as one change, and the text as it was is
