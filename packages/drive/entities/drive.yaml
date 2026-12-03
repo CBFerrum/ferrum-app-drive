@@ -141,7 +141,8 @@
       contract:
         effect: query
         returns: {type: object, properties: {id: {type: string}, kind: {type: string}, name: {type: string}, permission: {type: string},
-                  breadcrumbs: {type: array}, path: {type: [string, "null"]}}}
+                  breadcrumbs: {type: array}, path: {type: [string, "null"]}, owned: {type: boolean},
+                  scan: {type: [string, "null"]}, text_state: {type: object}, custody: {type: object}}}
         completion: "The item as the caller may see it, with its place and counts; not found for an item they may not see"
     - name: list_versions
       label: Versions

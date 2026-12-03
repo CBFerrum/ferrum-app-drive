@@ -644,6 +644,8 @@ pub async fn items_json(tx: &mut Tx, tenant: Uuid, g: &Grants, items: &[Item]) -
         .iter()
         .map(|i| {
             let mut v = i.json(i.level(g), stars.contains(&i.id));
+            // Whether the item is the viewer's own (a space's owner may give it away).
+            v["owned"] = json!(i.owner.as_deref() == Some(g.email.as_str()));
             if thumbs.contains(&i.id) {
                 v["thumbnail"] = json!(true);
             }

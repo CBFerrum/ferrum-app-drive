@@ -17,6 +17,7 @@ export const SaveTemplateDialog = lazy(() => import("./TemplateDialogs").then((m
 export const BulkBar = lazy(() => import("./BulkBar").then((m) => ({ default: m.BulkBar })));
 export const TransferDialog = lazy(() => import("./Transfer").then((m) => ({ default: m.TransferDialog })));
 export const ConnectDriveDialog = lazy(() => import("./ConnectDrive").then((m) => ({ default: m.ConnectDriveDialog })));
+export const FocalPointDialog = lazy(() => import("./FocalPoint").then((m) => ({ default: m.FocalPointDialog })));
 export const NameDialog = lazy(() => import("./NameDialog").then((m) => ({ default: m.NameDialog })));
 export const ClashDialog = lazy(() => import("./ClashDialog").then((m) => ({ default: m.ClashDialog })));
 export const Preview = lazy(() => import("./Preview").then((m) => ({ default: m.Preview })));

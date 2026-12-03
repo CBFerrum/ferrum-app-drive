@@ -596,6 +596,36 @@ async fn item_info(tx: &mut Tx, ctx: &Ctx, g: &Grants, p: &Params<'_>) -> Out {
     out["breadcrumbs"] = json!(tree::breadcrumbs(tx, ctx.tenant, g, &item).await?);
     out["path"] = json!(paths(tx, ctx.tenant, g, std::slice::from_ref(&item)).await?.pop());
     out["custody"] = crate::custody::details(tx, ctx.tenant, &item).await?;
+    out["owned"] = json!(item.owner.as_deref() == Some(g.email.as_str()));
+    if item.kind == Kind::File {
+        // The malware scanner's word on the current version, and whether its words are searchable.
+        let current: Option<(String, Option<String>)> = sqlx::query_as(
+            "select o.scan_status, o.id::text from e_drive_file f join e_drive_file_version v on v.tenant_id = f.tenant_id and v.id = f.current_version \
+             join file_object o on o.tenant_id = v.tenant_id and o.id::text = v.stored_file where f.tenant_id = $1 and f.id = $2",
+        )
+        .bind(ctx.tenant)
+        .bind(item.id)
+        .fetch_optional(&mut **tx)
+        .await?;
+        out["scan"] = json!(current.as_ref().map(|c| c.0.clone()));
+        let text: Option<(String, String, Option<String>)> = match current.and_then(|c| c.1).and_then(|o| o.parse::<Uuid>().ok()) {
+            Some(object) => {
+                sqlx::query_as(
+                    "select kind, state, note from drive_derivative where tenant_id = $1 and source = $2 and kind in ('text', 'ocr') \
+                     order by (kind = 'ocr') desc, created_at desc limit 1",
+                )
+                .bind(ctx.tenant)
+                .bind(object)
+                .fetch_optional(&mut **tx)
+                .await?
+            }
+            None => None,
+        };
+        out["text_state"] = match text {
+            Some((kind, state, note)) => json!({"kind": kind, "state": state, "note": note}),
+            None => json!({"kind": "text", "state": null, "note": null}),
+        };
+    }
     let counts: (i64, i64) = match item.kind {
         Kind::File => {
             sqlx::query_as(

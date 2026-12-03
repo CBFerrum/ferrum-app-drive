@@ -1,5 +1,6 @@
 import { ApiError, t } from "@ferrum/client";
 import type { StateKind } from "@ferrum/kit";
+import { previewKind } from "./kinds";
 // What Drive's screens know about files and folders: their shape as the server lists them, what a
 // name says about them, the person's level on them, and which editor opens a file. Pure, so it is
 // tested without a browser.
@@ -34,6 +35,8 @@ export interface Item {
   trashed_at?: string | null;
   /** A thumbnail of the current version has been made by the server (`/files/{id}/thumbnail`). */
   thumbnail?: boolean;
+  /** The item is the viewer's own: they may give it away. */
+  owned?: boolean;
 }
 
 /** What the share dialog needs to know of an item. */
@@ -48,8 +51,18 @@ export interface Custody {
   kept_by?: string | null;
 }
 
+/** Whether a file's words are searchable (`item_info`.text_state): its text or text-recognition result's state. */
+export interface TextState {
+  kind: "text" | "ocr";
+  state: "done" | "queued" | "running" | "failed" | "skipped" | null;
+  note?: string | null;
+}
+
 export interface ItemInfo extends Item {
   custody?: Custody;
+  /** The malware scanner's word on the current version. */
+  scan?: "clean" | "unscanned" | "infected" | null;
+  text_state?: TextState;
   parent: string | null;
   version?: number | null;
   created_at?: string;
@@ -74,6 +87,11 @@ export interface Listing {
 
 /** Where a file's bytes are (add `?inline=1` to show it in place, `?version=` for an older one). */
 export const thumbnailUrl = (id: string, version?: number | null) => `/api/app/drive/files/${encodeURIComponent(id)}/thumbnail${version ? `?v=${version}` : ""}`;
+/** Only an owner gives an item away, and never one in a team folder (it belongs to the team). */
+export const canTransfer = (it: Pick<Item, "owned" | "team">) => !!it.owned && !it.team;
+/** A picture the person may edit has a focal point to set. */
+export const canSetFocal = (it: Pick<Item, "kind" | "name" | "file_type" | "permission">) => it.kind === "file" && previewKind(it.name, it.file_type) === "image" && allows(it.permission, "Edit");
+export const previewUrl = (id: string, version?: number | null) => `/api/app/drive/files/${encodeURIComponent(id)}/preview${version ? `?v=${version}` : ""}`;
 export const contentUrl = (id: string) => `/api/app/drive/files/${encodeURIComponent(id)}/content`;
 
 /** Documents edited live (`.fdoc`): Docs' editor opens them. */

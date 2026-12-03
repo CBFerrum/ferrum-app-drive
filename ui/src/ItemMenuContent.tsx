@@ -1,12 +1,12 @@
 // What the item menu holds: everything that can be done with an item. Loaded after the page has drawn
 // (and at once when a menu is pressed), so the page does not carry the icons and rules of a menu nobody has opened.
 
-import { ArchiveRestore, Copy, Download, Eye, ExternalLink, FolderInput, Info, LayoutTemplate, Pencil, Share2, Star, StarOff, Trash2, Upload } from "lucide-react";
+import { ArchiveRestore, Copy, Crosshair, Download, Eye, ExternalLink, FolderInput, Info, LayoutTemplate, Pencil, Share2, Star, StarOff, Trash2, Upload, UserRoundCog } from "lucide-react";
 import { t as tr, isolate } from "@ferrum/client";
 import { toast } from "@ferrum/kit";
 import { DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger } from "@ferrum/kit/primitives";
 import { openChoice } from "./editors";
-import { type EditorChoice, type Item, allows, isLiveDoc, shared, shownName } from "./files";
+import { type EditorChoice, type Item, allows, canSetFocal, canTransfer, isLiveDoc, shared, shownName } from "./files";
 import type { RowActions } from "./ItemMenu";
 import { joinable, type Present } from "./presence";
 import { templatable } from "./templateList";
@@ -79,6 +79,16 @@ export default function ItemMenuContent({ it, trash, open, others, here, templat
           {allows(it.permission, "Edit") && (
             <DropdownMenuItem onSelect={() => actions.move(it, false)}>
               <FolderInput /> {tr("Move to…")}
+            </DropdownMenuItem>
+          )}
+          {canTransfer(it) && (
+            <DropdownMenuItem onSelect={() => actions.transfer(it)}>
+              <UserRoundCog /> {tr("Transfer ownership…")}
+            </DropdownMenuItem>
+          )}
+          {canSetFocal(it) && (
+            <DropdownMenuItem onSelect={() => actions.focal(it)}>
+              <Crosshair /> {tr("Focal point…")}
             </DropdownMenuItem>
           )}
           <DropdownMenuItem onSelect={() => actions.move(it, true)}>

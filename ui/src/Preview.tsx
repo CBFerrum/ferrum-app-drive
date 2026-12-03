@@ -13,11 +13,12 @@ import { Markdown, ReaderSkeleton, Spinner, StatePanel, type StateKind } from "@
 import { Button as UiButton } from "@ferrum/kit/primitives";
 import { CSV_ROWS, TEXT_MAX, kindLabel, previewKind } from "./kinds";
 import { parseCsv } from "./csv";
+import { waitForPreview } from "./previewPoll";
 import { splitTables } from "./markdownTables";
 import { type Editors } from "./FileList";
 import { FileGlyph } from "./FileGlyph";
 import { EditorLink } from "./editors";
-import { type Item, type ItemInfo, TO_DOC, allows, contentUrl, defaultEditor, editorsFor, shownName, sizeLabel } from "./files";
+import { type Item, type ItemInfo, TO_DOC, allows, contentUrl, defaultEditor, editorsFor, previewUrl, shownName, sizeLabel, thumbnailUrl } from "./files";
 
 const PdfView = lazy(() => import("./PdfView"));
 
@@ -184,7 +185,7 @@ function ImageView({ item, url, down }: { item: Pick<Item, "name">; url: string;
 }
 
 /** Video and audio in the browser's own player (it asks the server for the parts it plays, and seeks). */
-function MediaView({ item, url, video, down }: { item: Pick<Item, "name">; url: string; video: boolean; down: () => void }) {
+function MediaView({ item, url, video, down, poster }: { item: Pick<Item, "name">; url: string; video: boolean; down: () => void; poster?: string }) {
   const [failed, setFailed] = useState(false);
   if (failed)
     return (
@@ -194,7 +195,7 @@ function MediaView({ item, url, video, down }: { item: Pick<Item, "name">; url: 
     );
   return video ? (
     <div className="drive-media">
-      <video className="drive-video" src={url} controls preload="metadata" playsInline aria-label={item.name} onError={() => setFailed(true)} />
+      <video className="drive-video" src={url} poster={poster} controls preload="metadata" playsInline aria-label={item.name} onError={() => setFailed(true)} />
     </div>
   ) : (
     <div className="drive-media drive-audio">
@@ -383,6 +384,42 @@ function OnlineView({ id, name }: { id: string; name: string }) {
   );
 }
 
+/** An Office file with no editor to open it in: the PDF Drive makes of it, made when first asked for. The page asks again every 3 seconds, for at most 2 minutes. */
+export function OfficePreview({ id, down, admin }: { id: string; down: () => void; admin: boolean }) {
+  const url = previewUrl(id);
+  const [state, setState] = useState<"waiting" | "ready" | "none">("waiting");
+  useEffect(() => {
+    let stop = false;
+    setState("waiting");
+    void waitForPreview(
+      async () => {
+        const r = await fetch(url, { credentials: "same-origin" });
+        return { ok: r.ok, status: r.status, retry: !!r.headers.get("retry-after") };
+      },
+      { sleep: (ms) => new Promise((done) => setTimeout(done, ms)), now: Date.now, stopped: () => stop },
+    ).then((end) => !stop && setState(end));
+    return () => {
+      stop = true;
+    };
+  }, [url]);
+  if (state === "ready")
+    return (
+      <PdfFailable url={url} down={down}>
+        {(onFail) => (
+          <Suspense fallback={<div className="drive-preview-wait"><Spinner label={tr("Opening the PDF")} /></div>}>
+            <PdfView url={url} onFail={onFail} />
+          </Suspense>
+        )}
+      </PdfFailable>
+    );
+  if (state === "waiting") return <StatePanel kind="loading" title={tr("Preparing a preview…")} />;
+  return (
+    <StatePanel kind="empty" title={tr("No preview for this file")} action={<UiButton onClick={down}>{tr("Download")}</UiButton>}>
+      <NoEditor down={down} admin={admin} />
+    </StatePanel>
+  );
+}
+
 /** No office editor on this server: say what is missing and who can fix it; the file can still be downloaded. */
 function NoEditor({ down, admin }: { down: () => void; admin: boolean }) {
   return (
@@ -412,7 +449,7 @@ export function FileBody({ id, item, online, admin, down }: { id: string; item: 
         return <ImageView item={item} url={`${url}?inline=1`} down={down} />;
       case "video":
       case "audio":
-        return <MediaView item={item} url={`${url}?inline=1`} video={kind === "video"} down={down} />;
+        return <MediaView item={item} url={`${url}?inline=1`} video={kind === "video"} down={down} poster={kind === "video" ? thumbnailUrl(id) : undefined} />;
       case "pdf":
         return (
           <PdfFailable url={`${url}?inline=1`} down={down}>
@@ -435,7 +472,7 @@ export function FileBody({ id, item, online, admin, down }: { id: string; item: 
         // Its page runs nothing (the response is sandboxed), and so is the frame.
         return <iframe className="drive-live" title={item.name} src={`${url}?format=html&inline=1`} sandbox="" />;
       case "office":
-        return online ? <OnlineView id={id} name={item.name} /> : <NoEditor down={down} admin={admin} />;
+        return online ? <OnlineView id={id} name={item.name} /> : <OfficePreview id={id} down={down} admin={admin} />;
       default:
         return (
           <StatePanel kind="empty" title={tr("No preview for this type")} action={<UiButton onClick={down}><Download /> {tr("Download")}</UiButton>}>
@@ -502,6 +539,7 @@ export function Preview({ id, files, editors, narrow, admin, onClose, onGo, onDo
     }
   };
 
+  const infected = fetched.data?.scan === "infected";
   const name = item ? shownName(item.name) : "";
   const down = () => item && onDownload(item);
   const choices = item ? editorsFor({ id, name: item.name, size: item.size }, editors) : [];
@@ -513,6 +551,7 @@ export function Preview({ id, files, editors, narrow, admin, onClose, onGo, onDo
   const body = () => {
     if (fetched.error && !listed) return <Failed error={new Refused(Number((fetched.error as { status?: number }).status ?? 500), errorMessage(fetched.error))} onRetry={() => void fetched.refetch()} />;
     if (!item) return <ReaderSkeleton />;
+    if (infected) return <StatePanel kind="refused" title={tr("Held back by the malware scanner")}>{tr("This file was found to be harmful. An administrator can release it or delete it.")}</StatePanel>;
     return <FileBody id={id} item={item} online={editors.online} admin={admin} down={down} />;
   };
 
@@ -554,9 +593,11 @@ export function Preview({ id, files, editors, narrow, admin, onClose, onGo, onDo
               <Share2 /> <span className="drive-preview-label">{tr("Share")}</span>
             </UiButton>
           )}
-          <UiButton variant="ghost" size="sm" aria-label={tr("Download")} onClick={down} disabled={!item}>
-            <Download /> <span className="drive-preview-label">{tr("Download")}</span>
-          </UiButton>
+          {!infected && (
+            <UiButton variant="ghost" size="sm" aria-label={tr("Download")} onClick={down} disabled={!item}>
+              <Download /> <span className="drive-preview-label">{tr("Download")}</span>
+            </UiButton>
+          )}
           <UiButton variant={info ? "secondary" : "ghost"} size="icon-sm" aria-label={tr("File details")} aria-pressed={info} onClick={() => setInfo(!info)}>
             <Info />
           </UiButton>
