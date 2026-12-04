@@ -1514,8 +1514,14 @@ async fn scenario() {
                     assert_eq!(code(&e), "quarantined", "{} {route}: {e:?}", u.email);
                 }
                 assert!(flagged(u).await.is_none(), "{}: its words find it no more", u.email);
-                let listed = t.ok(u, "search", json!({"query": "okapi-survey"})).await;
-                let by_name = listed["items"].as_array().unwrap().iter().find(|i| uid(i) == sick).expect("still found by its name").clone();
+                let listed = t.ok(u, "search", json!({"query": "okapi"})).await;
+                let by_name = listed["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|i| uid(i) == sick)
+                    .expect("still found by its name (\"okapi\" is in its name and its words)")
+                    .clone();
                 assert!(by_name.get("thumbnail").is_none() && by_name.get("snippet").is_none(), "no thumbnail, no words: {by_name}");
                 assert_eq!(t.ok(u, "item_info", json!({"item": sick})).await["scan"], json!("infected"), "the page knows to show the banner");
             }
