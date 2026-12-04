@@ -127,6 +127,12 @@ pub(crate) enum Stop {
     Retry(Error),
 }
 
+impl From<sqlx::Error> for Stop {
+    fn from(e: sqlx::Error) -> Stop {
+        Stop::Retry(e.into())
+    }
+}
+
 impl From<Error> for Stop {
     fn from(e: Error) -> Stop {
         match e {

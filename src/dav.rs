@@ -345,7 +345,7 @@ impl DavFileSystem for DriveFs {
                 }
                 Node::Item(_) => return Err(FsError::Forbidden),
             }
-            Ok(Box::pin(futures_util::stream::iter(out)) as FsStream<Box<dyn DavDirEntry>>)
+            Ok(Box::pin(futures_util::stream::iter(out.into_iter().map(Ok))) as FsStream<Box<dyn DavDirEntry>>)
         })
     }
 
