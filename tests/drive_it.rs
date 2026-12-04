@@ -1212,6 +1212,12 @@ async fn scenario() {
         )
         .await;
         ferrum_app_drive::maintenance(&k, tenant).await.expect("upkeep");
+        // One run purges a whole batch (50) of what may go: the held file, the oldest in the trash, takes none of its places.
+        assert_eq!(
+            t.scalar("select count(*) from e_drive_file where tenant_id = $1 and name like 'lapse-%' and $2::uuid is null", None).await,
+            2,
+            "a full batch went in one run, around the held file"
+        );
         ferrum_app_drive::maintenance(&k, tenant).await.expect("upkeep again");
         assert_eq!(
             t.scalar("select count(*) from e_drive_file where tenant_id = $1 and name like 'lapse-%' and $2::uuid is null", None).await,
