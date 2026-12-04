@@ -1,6 +1,6 @@
 id: drive
 name: Drive
-version: 0.25.0
+version: 0.27.0
 publisher: cbferrum
 summary: "Team and personal file storage: folders, versions, documents edited together live, sharing with people and teams, expiring public links, trash, quotas and search"
 description: README.md
@@ -43,6 +43,14 @@ operator_settings:
     default: "128"
     applies: live
     doc: The largest folder Drive downloads as one zip, in MB before compression, at most 1024.
+  - key: ffmpeg
+    env: FERRUM_DRIVE_FFMPEG
+    applies: live
+    doc: Optional. The path of the ffmpeg program (ffprobe beside it) for video posters, web copies and subtitles. It runs inside the file helpers' sandbox, so the sandbox must let it be read.
+  - key: ocr_url
+    env: FERRUM_DRIVE_OCR_URL
+    applies: live
+    doc: Optional. A Tika-compatible text recognition service, as the server reaches it, for scanned PDFs.
 packages: [drive]
 uninstall: ask
 # Drive's own interface (Ferrum docs/plan/apps-ui.md): files, and Sheets, Slides and PDF as entries

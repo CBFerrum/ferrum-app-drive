@@ -10,7 +10,8 @@ import { BulkBar } from "./BulkBar";
 import { BulkShareDialog } from "./BulkShare";
 import { Chips } from "./Chips";
 import { DrivePage } from "./Drive";
-import type { Item } from "./files";
+import { DetailsPanel } from "./Details";
+import { type Item, canSetFocal, canTransfer } from "./files";
 import { ShortcutsDialog } from "./KeysDialog";
 import { MoveDialog } from "./MoveDialog";
 import { NewTeamDialog, TeamDialog } from "./Teams";
@@ -226,5 +227,28 @@ describe("sharing and team folders", () => {
     const html = draw(<NewTeamDialog space="sp1" onClose={() => {}} onMade={() => {}} />, "/", common);
     expect(html).toContain("New team folder");
     expect(html).toContain("Make the team folder");
+  });
+});
+
+describe("what the item menu offers by who the person is", () => {
+  it("the item menu offers Transfer ownership only to the owner", () => {
+    expect(canTransfer(item("a", "Mine.pdf", { owned: true }))).toBe(true);
+    expect(canTransfer(item("b", "Theirs.pdf", { owned: false }))).toBe(false);
+    // An item in a team folder belongs to the team, whoever made it.
+    expect(canTransfer(item("c", "Team.pdf", { owned: true, team: "eng" }))).toBe(false);
+  });
+  it("the item menu offers Focal point only for a picture with Edit", () => {
+    expect(canSetFocal(item("p", "Photo.png", { file_type: "Image" }))).toBe(true);
+    expect(canSetFocal(item("p", "Photo.png", { file_type: "Image", permission: "View" }))).toBe(false);
+    expect(canSetFocal(item("d", "Plan.pdf", { file_type: "PDF" }))).toBe(false);
+    expect(canSetFocal(folder("f", "Photos"))).toBe(false);
+  });
+  it("details show On legal hold, Scanned and Searchable", () => {
+    const info = { ...item("g", "Case.pdf"), custody: { held: true, kept_until: "2027-01-01T00:00:00Z", kept_by: "Contracts" }, scan: "clean", text_state: { kind: "text", state: "done", note: null } };
+    const html = draw(<DetailsPanel id="g" space="sp1" onClose={() => {}} onShare={() => {}} />, "/drive", (qc) => qc.setQueryData(["drive", "item", "g"], info)).replace(/<!-- -->/g, "");
+    expect(html).toContain("On legal hold");
+    expect(html).toContain("Scanned");
+    expect(html).toContain("Searchable");
+    expect(html).toContain("Kept until");
   });
 });

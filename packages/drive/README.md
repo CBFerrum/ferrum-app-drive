@@ -123,10 +123,11 @@ modified_by, created_at, colour, locked_by, locked_at, trashed, trashed_at, perm
 | `trash` | `item` → Item (Edit; team folders: administrators; never your top folder) |
 | `restore` | `item` → Item (Edit): back in place, renamed `name (2)` on a clash; items inside a trashed folder come back with it |
 | `delete_forever` | `item` (in the trash) → `{deleted, freed_bytes}` (Manage): everything inside, every version, its stored files, shares, links, stars and comments |
-| `empty_trash` | `root?` → `{deleted, freed_bytes, more}` (Manage; 200 items per call) |
+| `empty_trash` | `root?` → `{deleted, freed_bytes, more, stayed}` (Manage; 200 items per call; what is under a legal hold or kept by a retention policy stays in the trash, and `stayed` counts it) |
 | `check_out` | `file` → Item (Edit; not live documents) |
 | `check_in` | `file`, `content_base64`/`text?` (a last version), `comment?`, `force?` → Item (the holder; Manage with `force` breaks someone else's check-out) |
-| `restore_version` | `file`, `version` → Item (Edit): the old content becomes the newest version; for a live document, a new document beside it, `Name (version N).fdoc` |
+| `transfer_ownership` | `item`, `to` (email), `keep_access?` (Edit, Comment, View, None) → Item: the item and everything in it become the other person's, counted in their quota (Manage access, and the owner or a Drive administrator; not in team folders) |
+| `restore_version` | `file`, `version`, `in_place?`, `seen?` (with `in_place`: the `live_seen` that `list_versions` answered; a later change by anyone refuses the restore) → Item (Edit): the old content becomes the newest version; for a live document, a new document beside it, `Name (version N).fdoc`; with `in_place` (live documents only) the version becomes the document's own text for everyone who has it open, the text as it was is kept as a version "Before restoring version N", and `{file, name, restored_from, kept_as, unchanged}` is answered (`unchanged` when it already said that) |
 | `share` | `item`, `email` or `role`, `permission?` (View), `expires_at?` → `{id, item, email, role, permission, expires_at}` (Manage); sharing again replaces the grant; the person is notified in the app and, with the Mail app, by email (the email names no item). An email outside the workspace (a guest): see below |
 | `unshare` | `item`, `share?` / `email?` / `role?` → `{removed}` (Manage; anyone may remove their own share) |
 | `create_link` | `item`, `access?` View/Download, `expires_at?`, `password?` (8–256 characters), `max_downloads?`, `note?` (280 characters, shown to whoever opens the link), `answerable?` (an active member who can manage the item: the link is then the workspace's and outlives its maker) → `{id, item, token, url, page, access, expires_at, has_password, max_downloads, note, belongs_to, answerable}` (Manage; within the workspace's link policy). `page` (`/app/s/{tenant}/{token}`) is the web app's page for the link; `url` its API |
@@ -271,3 +272,20 @@ malformed one. While the vault is closed, Drive neither signs nor checks them (`
 - Public links stay valid when the person who created them loses access (as in other drives):
   review an item's links with `list_links`.
 - Role shares notify nobody; email notifications need the Mail app.
+
+
+## What other apps call (File Result Requests)
+
+An app that `depends: [drive]` declares `uses` of `drive.drive_derivative_request.create` and `.result` (`version: "^0.4"`).
+
+- **create**: `{values: {source, kind, spec?, for_entity?, for_record?}}` through `Kernel::call_tx`, with a key. `source` is the
+  platform's stored-file id (for a Drive file, `stored_file` of `drive.drive_file.facts`); `kind` is text, thumbnail, preview,
+  pdf, image, poster, web_video, subtitles or ocr; `spec` is `{preset}` or `{width, height, fit, format, quality, crop}` for an
+  image (sizes 64 to 3840 from a list), `{track}` for subtitles, none otherwise. `for_entity`/`for_record` are read from an app
+  only: another record than the source's gets a copy tied to it. It answers the request record, `Done` at once when the result
+  exists. Refused: not a file of the workspace (not found), held back by the scanner, a kind not made from that type, a file
+  tied to no record with no `for_record`, more than 10,000 waiting.
+- **result**: `{id}` answers `{state, file, text, truncated, note, facts}` (text for `text` and `ocr`, at most 200,000 characters).
+- **event `drive.derivative_ready`**: `{request, kind, state: Done|Failed|Skipped, source, for_entity, for_record, result_file}`,
+  once when the request goes from waiting to final; delivered at least once, so a reader keeps events whose `for_entity` is its
+  own, reads `result`, and writes only if its record still names `source`.

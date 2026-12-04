@@ -36,6 +36,7 @@ export function Rail({
   onPick,
   onManage,
   onNewTeam,
+  onConnect,
   className,
   id,
 }: {
@@ -49,6 +50,8 @@ export function Rail({
   onPick: () => void;
   onManage: (team: Team) => void;
   onNewTeam: () => void;
+  /** Opens how to mount Drive as a drive on a computer. */
+  onConnect: () => void;
   className?: string;
   id?: string;
 }) {
@@ -100,6 +103,27 @@ export function Rail({
           </ul>
         </>
       )}
+      <ul className="drive-places" aria-label={tr("More")}>
+        <li>
+          <button type="button" className="drive-place" onClick={onConnect}>
+            {tr("Connect a drive")}
+          </button>
+        </li>
+        {usage?.admin && (
+          <>
+            <li>
+              <a className="drive-place" href="/app/DriveRetention">
+                {tr("Retention policies")}
+              </a>
+            </li>
+            <li>
+              <a className="drive-place" href="/app/DriveImagePreset">
+                {tr("Image presets")}
+              </a>
+            </li>
+          </>
+        )}
+      </ul>
       <div className="drive-storage">
         {mine ? (
           <>

@@ -247,6 +247,8 @@ pub(crate) async fn create_file(
     v.insert("current_version".into(), json!(version));
     k.set_values_tx(ctx, tx, "DriveFile", id, v).await?;
     attach(tx, ctx.tenant, object, id).await?;
+    // Its thumbnail and words are asked for in the same transaction (made by a job, outside it).
+    crate::derive::for_version(tx, ctx.tenant, object, content::file_type(c.content_type), c.content_type).await?;
     let item = tree::load_kind(tx, ctx.tenant, Kind::File, id, false).await?.ok_or_else(|| Error::internal("file vanished"))?;
     tree::log(tx, ctx, &item, "Upload", json!({"version": 1, "size": c.size()})).await?;
     Ok(item)
@@ -341,6 +343,7 @@ pub(crate) async fn add_version(
                        "file_type": content::file_type(c.content_type)});
     ferrum_kernel::outbox::enqueue(tx, ctx.tenant, "drive.file_changed", Some("DriveFile"), Some(file.id), facts).await?;
     attach(tx, ctx.tenant, object, file.id).await?;
+    crate::derive::for_version(tx, ctx.tenant, object, content::file_type(c.content_type), c.content_type).await?;
     let item = tree::load_kind(tx, ctx.tenant, Kind::File, file.id, false).await?.ok_or_else(|| Error::internal("file vanished"))?;
     tree::log(tx, ctx, &item, if check_in { "Check In" } else { "New Version" }, json!({"version": no, "size": c.size()})).await?;
     prune(tx, ctx, &item).await?;
@@ -370,13 +373,21 @@ async fn prune(tx: &mut Tx, ctx: &Ctx, file: &Item) -> Result<()> {
     if keep == 0 {
         return Ok(());
     }
-    let all: Vec<(Uuid, i64, Option<String>, Option<i64>, bool)> =
-        sqlx::query_as("select id, version_no, stored_file, size, coalesce(kept, false) from e_drive_file_version where tenant_id = $1 and file = $2")
-            .bind(ctx.tenant)
-            .bind(file.id)
-            .fetch_all(&mut **tx)
-            .await?;
+    // A file under a legal hold keeps every version; a retention policy keeps each one for its minimum.
+    if crate::custody::is_held(tx, ctx.tenant, file).await? {
+        return Ok(());
+    }
+    let floor = chrono::Utc::now() - chrono::Duration::days(crate::custody::keep_days(tx, ctx.tenant, file).await?.into());
+    let all: Vec<(Uuid, i64, Option<String>, Option<i64>, bool, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+        "select id, version_no, stored_file, size, coalesce(kept, false), created_at from e_drive_file_version where tenant_id = $1 and file = $2",
+    )
+    .bind(ctx.tenant)
+    .bind(file.id)
+    .fetch_all(&mut **tx)
+    .await?;
     let gone: HashSet<i64> = prunable(&all.iter().map(|v| (v.1, v.4)).collect::<Vec<_>>(), keep).into_iter().collect();
+    // Within a policy's minimum a version stays (counted as kept: it does not make room for others to go).
+    let gone: HashSet<i64> = gone.into_iter().filter(|no| all.iter().any(|v| v.1 == *no && v.5 < floor)).collect();
     let old: Vec<_> = all.into_iter().filter(|v| gone.contains(&v.1)).collect();
     if old.is_empty() {
         return Ok(());
@@ -384,8 +395,14 @@ async fn prune(tx: &mut Tx, ctx: &Ctx, file: &Item) -> Result<()> {
     let ids: Vec<Uuid> = old.iter().map(|o| o.0).collect();
     let objects: Vec<Uuid> = old.iter().filter_map(|o| o.2.as_deref().and_then(|s| s.parse().ok())).collect();
     let bytes: i64 = old.iter().map(|o| o.3.unwrap_or(0)).sum();
+    // What was made of the pruned versions goes with them (the derivative rows go with their source file's record).
+    let made: Vec<Uuid> = sqlx::query_scalar("select result_file from drive_derivative where tenant_id = $1 and source = any($2) and result_file is not null")
+        .bind(ctx.tenant)
+        .bind(&objects)
+        .fetch_all(&mut **tx)
+        .await?;
     sqlx::query("delete from e_drive_file_version where tenant_id = $1 and id = any($2)").bind(ctx.tenant).bind(&ids).execute(&mut **tx).await?;
-    drop_objects(tx, ctx.tenant, &[], &objects).await?;
+    drop_objects(tx, ctx.tenant, &[], &[objects.as_slice(), made.as_slice()].concat()).await?;
     let payer = tree::payer(tx, ctx.tenant, file.top()).await?;
     tree::charge(tx, ctx.tenant, payer, -bytes).await
 }
@@ -524,6 +541,17 @@ pub struct Download {
 pub async fn prepare_download(tx: &mut Tx, ctx: &Ctx, g: &Grants, file: Uuid, no: Option<i64>) -> Result<Download> {
     let f = tree::open_kind(tx, ctx, g, Kind::File, file, Level::View, false).await?;
     let (object, no, _, sha, ctype) = version(tx, ctx.tenant, &f, no).await?;
+    // A version the malware scanner found harmful is held back from every reader, and with it everything made of it
+    // (thumbnail, preview, pictures): they all come through here.
+    let infected: Option<Option<String>> =
+        sqlx::query_scalar("select scan_finding from file_object where tenant_id = $1 and id = $2 and scan_status = 'infected'")
+            .bind(ctx.tenant)
+            .bind(object)
+            .fetch_optional(&mut **tx)
+            .await?;
+    if let Some(finding) = infected {
+        return Err(ferrum_kernel::scan::quarantined(&f.name, finding.as_deref()));
+    }
     Ok(Download { file: f, content_type: ctype.unwrap_or_else(|| "application/octet-stream".into()), version: no, object, sha256: sha })
 }
 
@@ -612,17 +640,33 @@ pub async fn list_versions(tx: &mut Tx, ctx: &Ctx, g: &Grants, p: &Params<'_>) -
                    "created_at": at, "current": no == f.version_no, "kept": kept, "label": label})
         })
         .collect();
-    Ok(json!({"file": f.id, "name": f.name, "versions": versions}))
+    // For a live document: the last change of its editors this list is as of (a restore in place names it, and is refused if
+    // someone typed since); null for any other file.
+    let live_seen = if crate::docs::is_live(&f) {
+        Some(ferrum_kernel::coedit::load(tx, ctx.tenant, crate::docs::PACKAGE, f.id).await?.map(|l| l.seen).unwrap_or(0))
+    } else {
+        None
+    };
+    Ok(json!({"file": f.id, "name": f.name, "versions": versions, "live_seen": live_seen}))
 }
 
-/// `restore_version`: the old content becomes the newest version (history is never rewritten).
+/// `restore_version`: the old content becomes the newest version (history is never rewritten). A document edited live
+/// comes back as a copy beside it, or, with `in_place`, as the document's own text for everyone who has it open (the
+/// text as it was is kept as a version first).
 pub async fn restore_version(k: &Kernel, ctx: &Ctx, tx: &mut Tx, g: &Grants, p: &Params<'_>) -> Out {
     let file = p.req_uuid("file")?;
     let no = p.int("version")?.ok_or_else(|| Error::field("version", "is required"))?;
     let f = tree::open_kind(tx, ctx, g, Kind::File, file, Level::Edit, false).await?;
     check_lock(ctx, &f)?;
+    let in_place = p.flag("in_place");
     if crate::docs::is_live(&f) {
+        if in_place {
+            return crate::docs::restore_in_place(k, ctx, tx, &f, no, p.int("seen")?).await;
+        }
         return crate::docs::restore_as_copy(k, ctx, tx, g, &f, no).await;
+    }
+    if in_place {
+        return Err(Error::field("in_place", "is for documents edited live; an ordinary file's version is restored over it already"));
     }
     if no == f.version_no {
         return Err(Error::invalid(format!("version {no} is already the current version")));

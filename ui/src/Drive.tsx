@@ -28,7 +28,7 @@ import { openChoice, useDocs, useEditors } from "./editors";
 import { FileList } from "./FileList";
 import type { RowActions } from "./ItemMenu";
 import { type Item, type Shareable, allows, problemKind, defaultEditor, editorsFor, sizeLabel } from "./files";
-import { BulkBar, BulkShareDialog, ClashDialog, DetailsPanel, FileGrid, Later, LaterBulk, LaterGrid, LaterPanel, LaterPreview, MoveDialog, NameDialog, NewTeamDialog, Preview, SaveTemplateDialog, ShareDialog, ShortcutsDialog, TeamDialog, TemplateDialog } from "./later";
+import { BulkBar, BulkShareDialog, ClashDialog, DetailsPanel, FileGrid, Later, LaterBulk, LaterGrid, LaterPanel, LaterPreview, ConnectDriveDialog, FocalPointDialog, MoveDialog, NameDialog, NewTeamDialog, Preview, SaveTemplateDialog, ShareDialog, ShortcutsDialog, TeamDialog, TemplateDialog, TransferDialog } from "./later";
 import { VIEWS, abilities, defaultSort, emptyText, filtersOn, naturalOrder, readQuery, shownOf, sourceOf, viewOf } from "./listing";
 import { useFilesPresence } from "./presence";
 import { Rail, type Place } from "./Rail";
@@ -123,6 +123,9 @@ export function DrivePage({ kind }: { kind?: FileKind }) {
   const [busy, setBusy] = useState(false);
   const [sharing, setSharing] = useState<Shareable | null>(null);
   const [sharingMany, setSharingMany] = useState<Item[] | null>(null);
+  const [transferring, setTransferring] = useState<Item | null>(null);
+  const [focusing, setFocusing] = useState<Item | null>(null);
+  const [connecting, setConnecting] = useState(false);
   const [moving, setMoving] = useState<{ items: Item[]; copy: boolean } | null>(null);
   const [naming, setNaming] = useState<{ title: string; label: string; initial: string; done: (name: string) => Promise<unknown> } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -365,6 +368,8 @@ export function DrivePage({ kind }: { kind?: FileKind }) {
     },
     stopRenaming,
     move: (it, copy) => setMoving({ items: [it], copy }),
+    transfer: (it) => setTransferring(it),
+    focal: (it) => setFocusing(it),
     download: (it) => void actions.download([it]),
     newVersion: (it) => (setVersionFor(it), versionPicker.current?.click()),
     trash: (it) => void actions.trash([it]),
@@ -561,6 +566,7 @@ export function DrivePage({ kind }: { kind?: FileKind }) {
           onPick={() => setPlaces(false)}
           onManage={(t) => setManaging(t.id)}
           onNewTeam={() => setNewTeam(true)}
+          onConnect={() => setConnecting(true)}
         />
         <div className="drive-main">
           <FamilyNav className="mb-3" />
@@ -715,6 +721,25 @@ export function DrivePage({ kind }: { kind?: FileKind }) {
               void actions.move(these, to, copy);
             }}
           />
+        )}
+        {transferring && space.data && (
+          <Later>
+            <TransferDialog
+              item={transferring}
+              give={(to, keep) => api.post(`/api/v1/DriveSpace/${space.data.id}/actions/transfer_ownership`, { item: transferring.id, to, keep_access: keep }).then(() => qc.invalidateQueries({ queryKey: ["drive"] }))}
+              onClose={() => setTransferring(null)}
+            />
+          </Later>
+        )}
+        {focusing && space.data && (
+          <Later>
+            <FocalPointDialog item={focusing} space={space.data.id} onClose={() => setFocusing(null)} />
+          </Later>
+        )}
+        {connecting && (
+          <Later>
+            <ConnectDriveDialog onClose={() => setConnecting(false)} />
+          </Later>
         )}
         {helping && <ShortcutsDialog onClose={() => setHelping(false)} />}
         {managing && space.data && <TeamDialog team={managing} space={space.data.id} onClose={() => setManaging(null)} />}

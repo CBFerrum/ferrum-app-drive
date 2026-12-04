@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.27.0
+
+Needs the platform release with the file helpers, the scan states and `Kernel::replace_document`. Package `drive` 0.4.0
+(new entities File Result Request and Image Preset; new action `set_focal_point`; every entity and action carries its agent classes).
+
+- **Put a live document's version back where it is.** `restore_version` takes `in_place` and `seen` for a document edited
+  live: the version becomes the document's text for everyone who has it open, as one change, and the text as it was is
+  kept as a version ("Before restoring version N") in the same transaction. `list_versions` answers `live_seen`; if
+  anyone typed since, the restore is refused and says so. The platform checks the right as the person.
+- **Drive makes things from files.** Every stored version of a PDF, Office file, picture or text file gets its words
+  (search finds files by what they say, for whoever may see them) and its thumbnail, made by a job in the platform's
+  confined helper, never inside a request. Other apps, people and agents ask through a **File Result Request**
+  (`drive.drive_derivative_request.create` and `.result`; the event `drive.derivative_ready`): text, thumbnail, preview,
+  the PDF of an Office file, a picture in a size from a list or a named **Image Preset**, a video's poster, web copy and
+  subtitles (an ffmpeg the operator names, run in the helpers' sandbox), the words of a scanned PDF (a Tika-compatible
+  service). Once per version, kind and spec. Without the sandbox nothing is parsed and each result says so.
+- **Pictures by address.** `files/{id}/thumbnail`, `/preview` and `/image/{spec}` serve what was made, for whoever may view
+  the file; a picture's **focal point** (`set_focal_point`) centres its covers.
+- **WebDAV.** `https://<host>/api/dav/drive/` with an app password of scope `dav`: My Drive, Shared with me and Team folders;
+  writes are Drive's own operations (quota, names, locks, activity), delete goes to the trash, locks share one row with the
+  editors'. The litmus suite is a manual check.
+- **Screens.** Transfer ownership and Focal point in the item menu, Connect a drive and the administrator's links in the
+  rail, an Office file's preview made on first open, a banner for a file the scanner held back, scanned and searchable
+  lines in the details, the server's thumbnails in the grid.
+- **Every entity, action and table says what an agent's call of it is** (money, decisions, what it destroys).
+
+## 0.26.0
+
+Needs the same platform as 0.25.0. Package `drive` 0.3.6 (a new entity and a new action).
+
+- **Legal holds and retention policies are kept before anything is deleted.** An item under a legal hold (itself, a
+  folder around it or, for a folder, anything inside it) is never deleted for good: `delete_forever` refuses it,
+  `empty_trash` leaves it in the trash and says how many stayed, the purge of old trash selects only what may go (so a
+  few held items cannot stop it), and no version of a held file is pruned. Trash, rename, move and new versions go on.
+  A new **Retention Policy** (`DriveRetention`, Drive Administrator) keeps files for a minimum number of days after
+  they were created (nothing deleted for good, no version pruned, until then; the longest policy over a file decides)
+  and/or sends files untouched for some days to the trash (the shortest decides; held, checked-out and open files are
+  left alone). The item's details say whether it is held and until when a policy keeps it.
+- **Transfer ownership.** `transfer_ownership` gives an item and everything in it to another person of the workspace:
+  it moves to the top of their space and counts in their quota; the giver keeps the access asked for (Edit by default,
+  or Comment, View, None). The owner or a Drive administrator may; items in team folders, top folders, items open for
+  editing and items in the trash are refused; a repeat answers the item unchanged.
+
 ## 0.25.0
 
 Needs the same platform as 0.24.0. Package `drive` 0.3.5 (one declared parameter).

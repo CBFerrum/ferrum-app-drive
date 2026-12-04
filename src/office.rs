@@ -251,9 +251,20 @@ impl Held {
         self.lock.starts_with(BROWSER)
     }
 
+    /// A WebDAV client's lock (src/dav.rs): the same row, so the editors and WebDAV exclude each other.
+    fn dav(&self) -> bool {
+        self.lock.starts_with("dav:")
+    }
+
     /// Where the file is being edited, for people: in a browser editor or in the online editor.
     fn place(&self) -> &'static str {
-        if self.browser() { "browser" } else { "online" }
+        if self.browser() {
+            "browser"
+        } else if self.dav() {
+            "webdav"
+        } else {
+            "online"
+        }
     }
 }
 
@@ -269,7 +280,13 @@ async fn held(tx: &mut Tx, tenant: Uuid, file: Uuid) -> Result<Option<Held>> {
 
 fn being_edited(file: &Item, h: &Held) -> Error {
     let who = h.holder.as_deref().unwrap_or("someone");
-    let place = if h.browser() { "a browser editor" } else { "the online editor" };
+    let place = if h.browser() {
+        "a browser editor"
+    } else if h.dav() {
+        "a WebDAV client"
+    } else {
+        "the online editor"
+    };
     Error::Conflict(format!("'{}' is being edited by {who} in {place}; it can be changed once they close it", file.name))
 }
 

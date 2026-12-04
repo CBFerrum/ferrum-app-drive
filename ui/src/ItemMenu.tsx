@@ -36,6 +36,10 @@ export interface RowActions {
   restore: (it: Item) => void;
   destroy: (it: Item) => void;
   saveTemplate: (it: Item) => void;
+  /** Gives the item to someone else (its owner's menu). */
+  transfer: (it: Item) => void;
+  /** Sets where a picture's covers are centred. */
+  focal: (it: Item) => void;
   navigate: (to: string) => void;
   /** Chooses or unchooses a row (with Shift: the stretch from the last chosen). */
   choose: (id: string, shift: boolean) => void;

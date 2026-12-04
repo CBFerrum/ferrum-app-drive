@@ -1726,3 +1726,9 @@ a.drive-name:focus-visible > span {
     inline-size: auto;
   }
 }
+
+/* The focal point picker: the picture with a crosshair where its covers are centred. */
+.drive-focal { position: relative; display: inline-block; max-width: 100%; cursor: crosshair; outline-offset: 2px; }
+.drive-focal img { display: block; max-width: 100%; max-height: 60vh; }
+/* ui-lint-allow raw-color: a white ring with a dark halo reads on any photograph, whatever the theme */
+.drive-focal-mark { position: absolute; width: 24px; height: 24px; margin: -12px 0 0 -12px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 2px #0008; pointer-events: none; }

@@ -211,7 +211,8 @@ impl T {
             .scalar(
                 "select count(*) from file_object fo where fo.tenant_id = $1 and $2::uuid is null and (fo.entity is null or (fo.entity = 'DriveFile' \
                  and not exists (select 1 from e_drive_file_version v where v.tenant_id = fo.tenant_id and v.stored_file = fo.id::text) \
-                 and not exists (select 1 from drive_doc_image i where i.tenant_id = fo.tenant_id and i.object = fo.id and i.file = fo.record_id)))",
+                 and not exists (select 1 from drive_doc_image i where i.tenant_id = fo.tenant_id and i.object = fo.id and i.file = fo.record_id) \
+                 and not exists (select 1 from drive_derivative d where d.tenant_id = fo.tenant_id and d.result_file = fo.id)))",
                 None,
             )
             .await;
@@ -319,8 +320,8 @@ fn header<'a>(r: &'a SiteResponse, name: &str) -> Option<&'a str> {
 
 #[test]
 fn drive_end_to_end() {
-    // Same runtime shape as the server: unoptimized async hook chains need more than 2 MiB.
-    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().thread_stack_size(16 << 20).build().unwrap();
+    // Unoptimized async hook chains under one long scenario need far more than 2 MiB (16 overflowed on 4 Dec).
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().thread_stack_size(64 << 20).build().unwrap();
     rt.block_on(async { tokio::spawn(scenario()).await.unwrap() });
 }
 
@@ -696,6 +697,8 @@ async fn scenario() {
         ("set_team_quota", json!({"folder": secret, "quota_mb": 1})),
         ("rename", json!({"item": salary, "name": "mine.xlsx"})),
         ("set_colour", json!({"folder": secret, "colour": "#ff0000"})),
+        ("set_focal_point", json!({"file": salary, "x": 0.5, "y": 0.5})),
+        ("transfer_ownership", json!({"item": salary, "to": "bob@acme.test"})),
         ("move", json!({"item": salary, "to": bob.root})),
         ("copy", json!({"item": salary, "to": bob.root})),
         ("trash", json!({"item": salary})),
@@ -1174,6 +1177,474 @@ async fn scenario() {
     let emptied = t.ok(&alice, "empty_trash", json!({"root": alice.root})).await;
     assert_eq!(emptied["deleted"], json!(1));
     t.consistent().await;
+
+    {
+        // ───────────── S7-D5: legal holds, retention policies, ownership transfer ─────────────
+        // a_held_file_is_not_purged_and_the_trash_moves_on
+        let case = t.folder(&alice, alice.root, "Case 12").await;
+        let held_file = uid(&t.upload(&alice, case, "evidence.txt", b"keep me").await);
+        let loose = uid(&t.upload(&alice, alice.root, "loose.txt", b"free to go").await);
+        let hold = k.place_legal_hold(&admin, None, Some(("DriveFile", held_file)), "case 12").await.expect("a legal hold on a file");
+        t.ok(&alice, "trash", json!({"item": held_file})).await; // trash, rename and the rest go on under a hold
+        t.ok(&alice, "trash", json!({"item": loose})).await;
+        let e = t.no(&alice, "delete_forever", json!({"item": held_file})).await;
+        assert!(code(&e) == "conflict" && e.to_string().contains("legal hold"), "{e}");
+        let (held_count, held_bytes) =
+            (t.scalar("select count(*) from e_drive_file where tenant_id = $1 and id = $2", Some(held_file)).await, t.used(alice.space).await);
+        assert_eq!(held_count, 1);
+        let emptied = t.ok(&alice, "empty_trash", json!({"root": alice.root})).await;
+        assert_eq!((emptied["deleted"].as_i64(), emptied["stayed"].as_i64()), (Some(1), Some(1)), "{emptied}");
+        assert_eq!(
+            t.scalar("select count(*) from e_drive_file where tenant_id = $1 and id = $2", Some(held_file)).await,
+            1,
+            "the held file stays in the trash"
+        );
+        assert_eq!(t.used(alice.space).await, held_bytes - 10, "only what went is refunded");
+        // The purge in upkeep does not stall on it: more than a run's batch of lapsed files are purged around the held one.
+        t.exec("update e_drive_file set trashed_at = now() - interval '40 days' where tenant_id = $1 and id = $2", held_file).await;
+        for i in 0..52 {
+            let f = uid(&t.upload(&alice, alice.root, &format!("lapse-{i}.txt"), b"x").await);
+            t.ok(&alice, "trash", json!({"item": f})).await;
+        }
+        t.exec(
+            "update e_drive_file set trashed_at = now() - interval '31 days' where tenant_id = $1 and trashed and name like 'lapse-%' and id <> $2",
+            held_file,
+        )
+        .await;
+        ferrum_app_drive::maintenance(&k, tenant).await.expect("upkeep");
+        // One run purges a whole batch (50) of what may go: the held file, the oldest in the trash, takes none of its places.
+        assert_eq!(
+            t.scalar("select count(*) from e_drive_file where tenant_id = $1 and name like 'lapse-%' and $2::uuid is null", None).await,
+            2,
+            "a full batch went in one run, around the held file"
+        );
+        ferrum_app_drive::maintenance(&k, tenant).await.expect("upkeep again");
+        assert_eq!(
+            t.scalar("select count(*) from e_drive_file where tenant_id = $1 and name like 'lapse-%' and $2::uuid is null", None).await,
+            0,
+            "the held file does not take a place in the batch"
+        );
+        assert_eq!(t.scalar("select count(*) from e_drive_file where tenant_id = $1 and id = $2", Some(held_file)).await, 1, "and it is still there");
+        // a_hold_on_a_folder_covers_its_files, and one on a file inside stops its folder
+        let case13 = t.folder(&alice, alice.root, "Case 13").await;
+        t.upload(&alice, case13, "inside.txt", b"inside").await;
+        let folder_hold = k.place_legal_hold(&admin, None, Some(("DriveFolder", case13)), "case 13").await.expect("a hold on a folder");
+        t.ok(&alice, "trash", json!({"item": case13})).await;
+        let e = t.no(&alice, "delete_forever", json!({"item": case13})).await;
+        assert!(code(&e) == "conflict" && e.to_string().contains("legal hold"), "{e}");
+        let case14 = t.folder(&alice, alice.root, "Case 14").await;
+        let exhibit = uid(&t.upload(&alice, case14, "exhibit.txt", b"exhibit").await);
+        let exhibit_hold = k.place_legal_hold(&admin, None, Some(("DriveFile", exhibit)), "case 14").await.expect("a hold on a file in a folder");
+        let facts = t.ok(&alice, "item_info", json!({"item": exhibit})).await;
+        assert_eq!(facts["custody"]["held"], json!(true), "the details say it is held: {facts}");
+        t.ok(&alice, "trash", json!({"item": case14})).await;
+        let e = t.no(&alice, "delete_forever", json!({"item": case14})).await;
+        assert!(code(&e) == "conflict" && e.to_string().contains("holds items under a legal hold"), "{e}");
+        let sweep = t.ok(&alice, "empty_trash", json!({"root": alice.root})).await;
+        assert_eq!(sweep["deleted"], json!(0), "nothing under a hold goes: {sweep}");
+        // Released, they go.
+        k.release_legal_hold(&admin, exhibit_hold).await.expect("release");
+        t.ok(&alice, "delete_forever", json!({"item": case14})).await;
+        k.release_legal_hold(&admin, folder_hold).await.expect("release");
+        k.release_legal_hold(&admin, hold).await.expect("release");
+        t.ok(&alice, "delete_forever", json!({"item": case13})).await;
+        t.ok(&alice, "delete_forever", json!({"item": held_file})).await;
+        // prune_keeps_versions_of_held_and_retained_files (the workspace keeps 3)
+        let ledger = uid(&t.upload(&alice, alice.root, "ledger.txt", b"v1").await);
+        let ledger_hold = k.place_legal_hold(&admin, None, Some(("DriveFile", ledger)), "ledger").await.expect("hold");
+        for i in 2..=6 {
+            t.ok(&alice, "upload_version", json!({"file": ledger, "text": format!("v{i}")})).await;
+        }
+        let versions_of = "select count(*) from e_drive_file_version where tenant_id = $1 and file = $2";
+        assert_eq!(t.scalar(versions_of, Some(ledger)).await, 6, "no version of a held file is pruned");
+        k.release_legal_hold(&admin, ledger_hold).await.expect("release");
+        t.ok(&alice, "upload_version", json!({"file": ledger, "text": "v7"})).await;
+        assert_eq!(t.scalar(versions_of, Some(ledger)).await, 3, "released: the workspace's limit applies again");
+        // keep_days_refuses_delete_forever_until_passed; a policy needs a number
+        let vault = t.folder(&alice, alice.root, "Contracts").await;
+        let e = k
+            .insert(&admin, "DriveRetention", obj(json!({"policy_name": "Nothing", "keep_days": 0, "trash_after_days": 0, "reason": "none"})))
+            .await
+            .expect_err("a policy with no days");
+        assert_eq!(code(&e), "validation_failed");
+        k.insert(
+            &admin,
+            "DriveRetention",
+            obj(json!({"policy_name": "Contracts", "folder": vault, "keep_days": 30, "trash_after_days": 0, "reason": "Contract law"})),
+        )
+        .await
+        .expect("a policy");
+        let signed = uid(&t.upload(&alice, vault, "signed.txt", b"v1").await);
+        for i in 2..=5 {
+            t.ok(&alice, "upload_version", json!({"file": signed, "text": format!("v{i}")})).await;
+        }
+        assert_eq!(t.scalar(versions_of, Some(signed)).await, 5, "within the minimum no version is removed");
+        t.ok(&alice, "trash", json!({"item": signed})).await;
+        let e = t.no(&alice, "delete_forever", json!({"item": signed})).await;
+        assert!(code(&e) == "conflict" && e.to_string().contains("kept until") && e.to_string().contains("Contracts"), "{e}");
+        t.exec("update e_drive_file_version set created_at = now() - interval '31 days' where tenant_id = $1 and file = $2", signed).await;
+        t.exec("update e_drive_file set created_at = now() - interval '31 days' where tenant_id = $1 and id = $2", signed).await;
+        t.ok(&alice, "delete_forever", json!({"item": signed})).await;
+        // retention_trashes_untouched_files_but_not_held_ones
+        let shelf = t.folder(&alice, alice.root, "Shelf").await;
+        k.insert(&admin, "DriveRetention", obj(json!({"policy_name": "Shelf", "folder": shelf, "keep_days": 0, "trash_after_days": 10, "reason": "Tidy up"})))
+            .await
+            .expect("a policy");
+        let (stale, stale_held, fresh) = (
+            uid(&t.upload(&alice, shelf, "stale.txt", b"s").await),
+            uid(&t.upload(&alice, shelf, "stale-held.txt", b"h").await),
+            uid(&t.upload(&alice, shelf, "fresh.txt", b"f").await),
+        );
+        let shelf_hold = k.place_legal_hold(&admin, None, Some(("DriveFile", stale_held)), "shelf").await.expect("hold");
+        for f in [stale, stale_held] {
+            t.exec("update e_drive_file set modified_at = now() - interval '11 days' where tenant_id = $1 and id = $2", f).await;
+        }
+        ferrum_app_drive::maintenance(&k, tenant).await.expect("upkeep");
+        let trashed = |f: Uuid| {
+            let t = &t;
+            async move { t.scalar("select count(*) from e_drive_file where tenant_id = $1 and id = $2 and trashed", Some(f)).await }
+        };
+        assert_eq!(
+            (trashed(stale).await, trashed(stale_held).await, trashed(fresh).await),
+            (1, 0, 0),
+            "untouched files go to the trash, held and fresh ones do not"
+        );
+        k.release_legal_hold(&admin, shelf_hold).await.expect("release");
+        // transfer_moves_quota_and_keeps_edit_access
+        let gift = uid(&t.upload(&alice, alice.root, "gift.txt", &vec![7u8; 5000]).await);
+        let (a0, b0) = (t.used(alice.space).await, t.used(bob.space).await);
+        let given = t.ok(&alice, "transfer_ownership", json!({"item": gift, "to": "bob@acme.test"})).await;
+        assert_eq!((given["name"].as_str(), given["permission"].as_str()), (Some("gift.txt"), Some("Edit")), "{given}");
+        assert_eq!((t.used(alice.space).await, t.used(bob.space).await), (a0 - 5000, b0 + 5000), "the bytes change payer");
+        assert_eq!(t.scalar("select count(*) from e_drive_file where tenant_id = $1 and id = $2 and owner = 'bob@acme.test' and root = (select root_folder from e_drive_space where owner = 'bob@acme.test')", Some(gift)).await, 1);
+        assert_eq!(t.ok(&bob, "item_info", json!({"item": gift})).await["permission"], json!("Manage"), "the new owner manages it");
+        t.ok(&alice, "upload_version", json!({"file": gift, "text": "still mine to edit"})).await;
+        assert_eq!(code(&t.no(&alice, "transfer_ownership", json!({"item": gift, "to": "frank@acme.test"})).await), "forbidden", "no longer hers to give");
+        // transfer_repeat_returns_the_same
+        let shares = "select count(*) from e_drive_share where tenant_id = $1 and file = $2";
+        let again = t.ok(&alice, "transfer_ownership", json!({"item": gift, "to": "bob@acme.test"})).await;
+        assert_eq!(uid(&again), gift);
+        assert_eq!(t.scalar(shares, Some(gift)).await, 1, "no second share");
+        assert_eq!(
+            t.scalar("select count(*) from e_drive_activity where tenant_id = $1 and file = $2 and action = 'Transfer'", Some(gift)).await,
+            1,
+            "one transfer logged"
+        );
+        // transfer_refused_in_team_folders_and_while_being_edited; to someone who is not in the workspace
+        let team = uid(
+            &t.ok(&erin, "create_team_folder", json!({"name": "Hold Team", "members": [{"member": "alice@acme.test", "role": "Manager"}]})).await["folder"],
+        );
+        let teamfile = uid(&t.upload(&alice, team, "team.txt", b"team").await);
+        let e = t.no(&alice, "transfer_ownership", json!({"item": teamfile, "to": "bob@acme.test"})).await;
+        assert!(e.to_string().contains("belong to the team"), "{e}");
+        let busy = uid(&t.upload(&alice, alice.root, "busy.txt", b"busy").await);
+        t.exec(
+            "insert into drive_wopi_lock (tenant_id, file, lock, expires_at, holder) values ($1, $2, 'x', now() + interval '10 minutes', 'carol@acme.test')",
+            busy,
+        )
+        .await;
+        let e = t.no(&alice, "transfer_ownership", json!({"item": busy, "to": "bob@acme.test"})).await;
+        assert!(code(&e) == "conflict" && e.to_string().contains("open for editing by carol@acme.test"), "{e}");
+        t.exec("delete from drive_wopi_lock where tenant_id = $1 and file = $2", busy).await;
+        assert_eq!(code(&t.no(&alice, "transfer_ownership", json!({"item": busy, "to": "nobody@acme.test"})).await), "validation_failed");
+        t.hidden(&frank, "transfer_ownership", json!({"item": busy, "to": "frank@acme.test"})).await;
+        t.ok(&alice, "share", json!({"item": busy, "email": "bob@acme.test", "permission": "Manage"})).await;
+        assert_eq!(
+            code(&t.no(&bob, "transfer_ownership", json!({"item": busy, "to": "bob@acme.test"})).await),
+            "forbidden",
+            "not the owner, not an administrator"
+        );
+        t.ok(&erin, "transfer_ownership", json!({"item": busy, "to": "frank@acme.test", "keep_access": "None"})).await;
+        t.hidden(&alice, "transfer_ownership", json!({"item": busy, "to": "alice@acme.test"})).await;
+        t.consistent().await;
+    }
+
+    {
+        // ───────────── S7-D2: what Drive makes of files (text, made in the job itself: no helper needed) ─────────────
+        let object_of = |file: Uuid| {
+            let k = k.clone();
+            async move {
+                let mut tx = k.db.tenant_tx(tenant).await.unwrap();
+                let o: String = sqlx::query_scalar(
+                "select v.stored_file from e_drive_file f join e_drive_file_version v on v.tenant_id = f.tenant_id and v.id = f.current_version where f.tenant_id = $1 and f.id = $2",
+            )
+            .bind(tenant)
+            .bind(file)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+                tx.commit().await.unwrap();
+                o.parse::<Uuid>().unwrap()
+            }
+        };
+        let drain = || {
+            let k = k.clone();
+            async move { while k.run_jobs_once(8).await.unwrap() > 0 {} }
+        };
+        let rows = "select count(*) from drive_derivative where tenant_id = $1 and source = $2 and kind = 'text'";
+        let words = uid(&t.ok(&alice, "upload", json!({"name": "plan-words.txt", "text": "the quarterly zebra budget is approved"})).await);
+        let words_object = object_of(words).await;
+        assert_eq!(t.scalar(rows, Some(words_object)).await, 1, "a stored version asks for its text in the same transaction");
+        assert_eq!(
+            t.scalar("select count(*) from drive_derivative where tenant_id = $1 and source = $2 and kind = 'thumbnail'", Some(words_object)).await,
+            0,
+            "no thumbnail for text"
+        );
+        // search_finds_a_file_by_its_words_only_for_who_may_see_it
+        assert!(!t.ok(&alice, "search", json!({"query": "zebra"})).await["items"].as_array().unwrap().iter().any(|i| uid(i) == words), "not yet made");
+        drain().await;
+        assert_eq!(
+            t.scalar("select count(*) from drive_derivative where tenant_id = $1 and source = $2 and kind = 'text' and state = 'done'", Some(words_object))
+                .await,
+            1
+        );
+        let found = t.ok(&alice, "search", json!({"query": "zebra"})).await;
+        let hit = found["items"].as_array().unwrap().iter().find(|i| uid(i) == words).expect("found by its words").clone();
+        assert!(hit["snippet"].as_str().unwrap().contains("«zebra»"), "{hit}");
+        assert!(!t.ok(&bob, "search", json!({"query": "zebra"})).await["items"].as_array().unwrap().iter().any(|i| uid(i) == words), "not bob's to find");
+        // a_person_cannot_ask_for_a_file_they_cannot_download
+        let ask = |who: &U, source: Uuid, kind: &str| {
+            let (k, ctx, kind) = (k.clone(), who.ctx.clone(), kind.to_string());
+            async move { k.insert(&ctx, "DriveDerivativeRequest", obj(json!({"source": source, "kind": kind}))).await }
+        };
+        assert_eq!(code(&ask(&bob, words_object, "text").await.expect_err("bob may not read the file")), "not_found");
+        // a_request_on_a_done_derivative_is_done_at_once_with_its_event; derive_once_for_two_requests
+        let first = ask(&alice, words_object, "text").await.expect("a request");
+        let (first_id, second_id) = (uid(&Value::Object(first)), uid(&Value::Object(ask(&alice, words_object, "text").await.expect("another"))));
+        let state = |id: Uuid| {
+            let (k, ctx) = (k.clone(), alice.ctx.clone());
+            async move { k.get(&ctx, "DriveDerivativeRequest", id, false).await.unwrap()["state"].clone() }
+        };
+        assert_eq!((state(first_id).await, state(second_id).await), (json!("Done"), json!("Done")), "done at once: the derivative was there");
+        assert_eq!(t.scalar(rows, Some(words_object)).await, 1, "one result for both asks");
+        assert_eq!(
+            t.scalar("select count(*) from outbox where tenant_id = $1 and topic = 'drive.derivative_ready' and record_id = $2", Some(first_id)).await,
+            1,
+            "told once"
+        );
+        let result = k.run_action(&alice.ctx, "DriveDerivativeRequest", first_id, "result", json!({})).await.expect("result");
+        assert!(result["text"].as_str().unwrap().contains("quarterly zebra budget"), "{result}");
+        // a_person_asks_what_is_not_made_from_the_file: a text file has no thumbnail
+        assert_eq!(code(&ask(&alice, words_object, "thumbnail").await.expect_err("a text file has no thumbnail")), "validation_failed");
+        t.ok(&alice, "share", json!({"item": words, "email": "bob@acme.test", "permission": "View"})).await;
+        assert!(t.ok(&bob, "search", json!({"query": "zebra"})).await["items"].as_array().unwrap().iter().any(|i| uid(i) == words), "shared: found");
+        assert!(ask(&bob, words_object, "text").await.is_ok(), "and he may ask");
+        // a_new_version_gets_its_own_text
+        t.ok(&alice, "upload_version", json!({"file": words, "text": "now it says giraffe"})).await;
+        let newer = object_of(words).await;
+        assert_ne!(newer, words_object);
+        assert_eq!(t.scalar(rows, Some(newer)).await, 1);
+        drain().await;
+        assert!(t.ok(&alice, "search", json!({"query": "giraffe"})).await["items"].as_array().unwrap().iter().any(|i| uid(i) == words), "the new words");
+        assert!(
+            !t.ok(&alice, "search", json!({"query": "zebra"})).await["items"].as_array().unwrap().iter().any(|i| uid(i) == words),
+            "the old words no longer"
+        );
+        // rerun_is_refused_while_running; stuck_running_is_requeued
+        let derivative = |source: Uuid| format!("select id from drive_derivative where tenant_id = $1 and source = '{source}' and kind = 'text'");
+        let d_id: Uuid = {
+            let mut tx = k.db.tenant_tx(tenant).await.unwrap();
+            let id: Uuid = sqlx::query_scalar(sqlx::AssertSqlSafe(derivative(newer))).bind(tenant).fetch_one(&mut *tx).await.unwrap();
+            tx.commit().await.unwrap();
+            id
+        };
+        let req = uid(&Value::Object(ask(&alice, newer, "text").await.expect("a request on the new version")));
+        t.exec("update drive_derivative set state = 'running' where tenant_id = $1 and id = $2", d_id).await;
+        assert_eq!(code(&k.run_action(&erin.ctx, "DriveDerivativeRequest", req, "rerun", json!({})).await.expect_err("while running")), "conflict");
+        assert_eq!(code(&k.run_action(&alice.ctx, "DriveDerivativeRequest", req, "rerun", json!({})).await.expect_err("only an administrator")), "forbidden");
+        t.exec("update drive_derivative set created_at = now() - interval '1 hour' where tenant_id = $1 and id = $2", d_id).await;
+        ferrum_app_drive::maintenance(&k, tenant).await.expect("upkeep");
+        assert_eq!(
+            t.scalar("select count(*) from drive_derivative where tenant_id = $1 and id = $2 and state = 'queued'", Some(d_id)).await,
+            1,
+            "a run with no job is queued again"
+        );
+        drain().await;
+        k.run_action(&erin.ctx, "DriveDerivativeRequest", req, "rerun", json!({})).await.expect("rerun once done");
+        assert_eq!(t.scalar("select count(*) from drive_derivative where tenant_id = $1 and id = $2 and state = 'queued'", Some(d_id)).await, 1);
+        drain().await;
+        // an_undelivered_request_is_delivered_by_upkeep
+        t.exec("update e_drive_derivative_request set state = 'Queued', created_at = now() - interval '5 minutes' where tenant_id = $1 and id = $2", req).await;
+        ferrum_app_drive::maintenance(&k, tenant).await.expect("upkeep");
+        assert_eq!(state(req).await, json!("Done"), "upkeep tells a request whose derivative is done");
+        // backfill_reaches_files_made_before
+        t.exec("delete from drive_derivative where tenant_id = $1 and source = $2", newer).await;
+        ferrum_app_drive::maintenance(&k, tenant).await.expect("upkeep");
+        assert_eq!(t.scalar(rows, Some(newer)).await, 1, "a file with no result gets one from upkeep");
+        // a_derivative_whose_source_went_keeps_nothing
+        t.ok(&alice, "trash", json!({"item": words})).await;
+        t.ok(&alice, "delete_forever", json!({"item": words})).await;
+        assert_eq!(t.scalar("select count(*) from drive_derivative where tenant_id = $1 and source = $2", Some(newer)).await, 0, "gone with its file");
+        {
+            // an_infected_file_gives_nothing_of_itself_to_any_reader: bytes, preview, pictures, thumbnail flag, words and
+            // an app's result are absent for its owner and for whoever it is shared with, and each refusal says why.
+            let sick = uid(&t.ok(&alice, "upload", json!({"name": "okapi-survey.txt", "text": "the okapi survey counts forty animals"})).await);
+            let sick_object = object_of(sick).await;
+            let other_object = object_of(uid(&t.ok(&alice, "upload", json!({"name": "other.txt", "text": "nothing here"})).await)).await;
+            t.exec("update file_object set file_name = 'okapi-thumb-stand-in.txt' where tenant_id = $1 and id = $2", other_object).await;
+            t.ok(&alice, "share", json!({"item": sick, "email": "bob@acme.test", "permission": "View"})).await;
+            drain().await;
+            let asked = uid(&Value::Object(ask(&alice, sick_object, "text").await.expect("a request while clean")));
+            // A thumbnail made while it was clean (its result another clean file).
+            t.exec(
+                "insert into drive_derivative (tenant_id, id, source, kind, spec_digest, tool, state, result_file) \
+                 values ($1, gen_random_uuid(), $2, 'thumbnail', repeat('a', 64), 1, 'done', \
+                 (select id from file_object where tenant_id = $1 and file_name = 'okapi-thumb-stand-in.txt'))",
+                sick_object,
+            )
+            .await;
+            let flagged = |u: &U| {
+                let (t, u) = (&t, u.clone());
+                async move { t.ok(&u, "search", json!({"query": "forty"})).await["items"].as_array().unwrap().iter().find(|i| uid(i) == sick).cloned() }
+            };
+            for u in [&alice, &bob] {
+                let hit = flagged(u).await.unwrap_or_else(|| panic!("{} finds it while clean", u.email));
+                assert_eq!(hit["thumbnail"], json!(true), "{hit}");
+                assert!(t.ok(u, "download", json!({"file": sick})).await.is_object());
+            }
+            assert!(k.run_action(&alice.ctx, "DriveDerivativeRequest", asked, "result", json!({})).await.unwrap()["text"].as_str().unwrap().contains("okapi"));
+            t.exec("update file_object set scan_status = 'infected', scan_finding = 'Eicar-Test-Signature' where tenant_id = $1 and id = $2", sick_object)
+                .await;
+            for u in [&alice, &bob] {
+                let e = t.no(u, "download", json!({"file": sick})).await;
+                assert_eq!(code(&e), "quarantined", "{}: {e:?}", u.email);
+                assert!(e.to_string().contains("Eicar-Test-Signature") && e.to_string().contains("held back"), "the refusal says why: {e}");
+                for route in ["thumbnail", "preview", "image/w256-h256-contain-png"] {
+                    let e = t.site(Some(&u.ctx), "GET", &format!("/files/{sick}/{route}"), &[], &[], vec![]).await.expect_err("nothing made of it is served");
+                    assert_eq!(code(&e), "quarantined", "{} {route}: {e:?}", u.email);
+                }
+                assert!(flagged(u).await.is_none(), "{}: its words find it no more", u.email);
+                let listed = t.ok(u, "search", json!({"query": "okapi"})).await;
+                let by_name = listed["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|i| uid(i) == sick)
+                    .expect("still found by its name (\"okapi\" is in its name and its words)")
+                    .clone();
+                assert!(by_name.get("thumbnail").is_none() && by_name.get("snippet").is_none(), "no thumbnail, no words: {by_name}");
+                assert_eq!(t.ok(u, "item_info", json!({"item": sick})).await["scan"], json!("infected"), "the page knows to show the banner");
+            }
+            let result = k.run_action(&alice.ctx, "DriveDerivativeRequest", asked, "result", json!({})).await.expect("result");
+            assert!(result["text"].is_null() && result["file"].is_null(), "an app gets nothing of it: {result}");
+            assert_eq!(result["note"], json!("the file is held back by the malware scanner"));
+            let e = ask(&alice, sick_object, "text").await.expect_err("no new request");
+            assert!(e.to_string().contains("held back by the malware scanner"), "{e}");
+        }
+        t.consistent().await;
+    }
+
+    // ───────────── S7-D4: WebDAV (every call through Drive's site as the person, path `dav/...`) ─────────────
+    {
+        let dav = |who: &U, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]| {
+            let (t, ctx, method, path, body) = (&t, who.ctx.clone(), method.to_string(), path.to_string(), body.to_vec());
+            let headers: Vec<(String, String)> = headers.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+            async move {
+                let h: Vec<(&str, &str)> = headers.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+                t.site(Some(&ctx), &method, &path, &[], &h, body).await
+            }
+        };
+        // A listing names collections by their addresses (percent-encoded, as clients read them): spaces read back as spaces.
+        let body = |r: &ferrum_kernel::SiteResponse| String::from_utf8_lossy(&r.body).replace("%20", " ");
+        let file_id = |name: &'static str, owner: &'static str| {
+            let k = k.clone();
+            async move {
+                let mut tx = k.db.tenant_tx(tenant).await.unwrap();
+                let id: Uuid = sqlx::query_scalar("select id from e_drive_file where tenant_id = $1 and name = $2 and owner = $3 and not trashed")
+                    .bind(tenant)
+                    .bind(name)
+                    .bind(owner)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .unwrap();
+                tx.commit().await.unwrap();
+                id
+            }
+        };
+        let lock_body: &[u8] =
+            b"<?xml version=\"1.0\"?><D:lockinfo xmlns:D=\"DAV:\"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockinfo>";
+        // propfind_lists_only_what_the_person_sees
+        let shared_dir = t.folder(&alice, alice.root, "Dav Shared").await;
+        let private_dir = t.folder(&alice, alice.root, "Dav Private Names").await;
+        t.ok(&alice, "share", json!({"item": shared_dir, "email": "bob@acme.test", "permission": "Edit"})).await;
+        let top = dav(&bob, "PROPFIND", "/dav/", &[("depth", "1")], b"").await.expect("the top");
+        let listing = body(&top);
+        assert!(["My Drive", "Team folders", "Shared with me"].iter().all(|n| listing.contains(n)), "{listing}");
+        let shared = dav(&bob, "PROPFIND", "/dav/Shared with me", &[("depth", "1")], b"").await.expect("shared with me");
+        let listing = body(&shared);
+        assert!(listing.contains("Dav Shared") && !listing.contains("Dav Private Names"), "only what was shared: {listing}");
+        let _ = private_dir;
+        // depth_infinity_is_refused
+        let refused = dav(&bob, "PROPFIND", "/dav/", &[("depth", "infinity")], b"").await.expect("answered");
+        assert_eq!(refused.status, 403);
+        assert!(body(&refused).contains("propfind-finite-depth"));
+        // put_new_and_put_version, get_streams_with_ranges_and_etag
+        let made = dav(&bob, "PUT", "/dav/My Drive/a.txt", &[], b"first words").await.expect("a new file");
+        assert!(made.status == 201 || made.status == 204, "{}", made.status);
+        dav(&bob, "PUT", "/dav/My%20Drive/a.txt", &[], b"second words").await.expect("a new version");
+        let a = file_id("a.txt", "bob@acme.test").await;
+        assert_eq!(t.scalar("select version_no::bigint from e_drive_file where tenant_id = $1 and id = $2", Some(a)).await, 2, "one file, two versions");
+        let got = dav(&bob, "GET", "/dav/My Drive/a.txt", &[], b"").await.expect("the file");
+        assert_eq!(body(&got), "second words");
+        let etag = header(&got, "etag").expect("an ETag").to_string();
+        assert!(etag.starts_with('"') && etag.len() == 66, "the quoted sha256: {etag}");
+        assert_eq!(dav(&bob, "GET", "/dav/My Drive/a.txt", &[("if-none-match", &etag)], b"").await.expect("not modified").status, 304);
+        // put_past_quota_is_507
+        k.update(&erin.ctx, "DriveSpace", bob.space, obj(json!({"quota_mb": 1})), None).await.expect("a small quota");
+        let big = dav(&bob, "PUT", "/dav/My Drive/big.bin", &[], &vec![7u8; 1_100_000]).await.expect("answered");
+        assert_eq!(big.status, 507, "past the quota");
+        assert_eq!(t.scalar("select count(*) from e_drive_file where tenant_id = $1 and name = 'big.bin' and $2::uuid is null", None).await, 0, "no file row");
+        k.update(&erin.ctx, "DriveSpace", bob.space, obj(json!({"quota_mb": 5120})), None).await.expect("the quota back");
+        // delete_goes_to_the_trash, also when the item is under a legal hold
+        dav(&bob, "PUT", "/dav/My Drive/held.txt", &[], b"evidence").await.expect("put");
+        let held = file_id("held.txt", "bob@acme.test").await;
+        let hold = k.place_legal_hold(&admin, None, Some(("DriveFile", held)), "dav").await.expect("a hold");
+        dav(&bob, "DELETE", "/dav/My Drive/held.txt", &[], b"").await.expect("deleted");
+        assert_eq!(t.scalar("select count(*) from e_drive_file where tenant_id = $1 and id = $2 and trashed", Some(held)).await, 1, "trashed, not purged");
+        let trash = t.ok(&bob, "list_trash", json!({})).await;
+        assert!(trash["items"].as_array().unwrap().iter().any(|i| uid(i) == held), "recoverable from the trash");
+        k.release_legal_hold(&admin, hold).await.expect("release");
+        // move_across_spaces_needs_manage
+        dav(&alice, "PUT", "/dav/My Drive/Dav Shared/m.txt", &[], b"to move").await.expect("alice puts");
+        let denied =
+            dav(&bob, "MOVE", "/dav/Shared with me/Dav Shared/m.txt", &[("destination", "/api/dav/drive/My Drive/m.txt")], b"").await.expect("answered");
+        assert_eq!(denied.status, 403, "Edit is not Manage across spaces");
+        let moved = dav(&alice, "MOVE", "/dav/My Drive/Dav Shared/m.txt", &[("destination", "/api/dav/drive/My Drive/m.txt")], b"").await.expect("answered");
+        assert_eq!(moved.status, 201, "the owner may");
+        // lock_excludes_the_online_editor_and_back; expired_lock_is_ignored
+        t.ok(&bob, "share", json!({"item": a, "email": "alice@acme.test", "permission": "Edit"})).await;
+        let locked = dav(&bob, "LOCK", "/dav/My Drive/a.txt", &[("timeout", "Second-600")], lock_body).await.expect("a lock");
+        assert_eq!(locked.status, 200, "{}", body(&locked));
+        assert_eq!(
+            t.scalar("select count(*) from drive_wopi_lock where tenant_id = $1 and file = $2 and lock like 'dav:%'", Some(a)).await,
+            1,
+            "one row for every way of editing"
+        );
+        let e = t.no(&alice, "upload_version", json!({"file": a, "text": "while locked"})).await;
+        assert!(e.to_string().contains("WebDAV client"), "the editors wait and say why: {e}");
+        t.exec("update drive_wopi_lock set expires_at = now() - interval '1 minute' where tenant_id = $1 and file = $2", a).await;
+        t.ok(&alice, "upload_version", json!({"file": a, "text": "after the lock lapsed"})).await;
+        // ... and the reverse: an editor's lock refuses a LOCK
+        t.exec("insert into drive_wopi_lock (tenant_id, file, lock, expires_at, holder) values ($1, $2, 'browser:x', now() + interval '10 minutes', 'alice@acme.test') on conflict (tenant_id, file) do update set lock = excluded.lock, expires_at = excluded.expires_at, holder = excluded.holder", a).await;
+        assert_eq!(dav(&bob, "LOCK", "/dav/My Drive/a.txt", &[], lock_body).await.expect("answered").status, 423);
+        t.exec("delete from drive_wopi_lock where tenant_id = $1 and file = $2", a).await;
+        // lock_on_unmapped_name_creates_an_empty_file
+        let made = dav(&bob, "LOCK", "/dav/My Drive/new-from-lock.docx", &[], lock_body).await.expect("a lock on a free name");
+        // RFC 4918 9.10.4: a lock on an unmapped address creates the resource and answers 201 Created.
+        assert_eq!(made.status, 201, "{}", body(&made));
+        let fresh = file_id("new-from-lock.docx", "bob@acme.test").await;
+        assert_eq!(t.scalar("select size::bigint from e_drive_file where tenant_id = $1 and id = $2", Some(fresh)).await, 0, "an empty file");
+        // a_view_only_person_cannot_put
+        let theirs = uid(&t.ok(&alice, "upload", json!({"name": "view-only.txt", "text": "mine"})).await);
+        t.ok(&alice, "share", json!({"item": theirs, "email": "bob@acme.test", "permission": "View"})).await;
+        let refused = dav(&bob, "PUT", "/dav/Shared with me/view-only.txt", &[], b"overwritten").await.expect("answered");
+        assert_eq!(refused.status, 403);
+        assert_eq!(t.scalar("select version_no::bigint from e_drive_file where tenant_id = $1 and id = $2", Some(theirs)).await, 1, "version count unchanged");
+        // mkcol, and the names the systems make are refused
+        assert!(matches!(dav(&bob, "MKCOL", "/dav/My Drive/Dav Dir", &[], b"").await.map(|r| r.status), Ok(201)));
+        assert!(dav(&bob, "PUT", "/dav/My Drive/.DS_Store", &[], b"x").await.map(|r| r.status >= 400).unwrap_or(true), "the systems' own files are refused");
+        t.consistent().await;
+    }
 
     // ───────────── public links ─────────────
     let link = t.ok(&alice, "create_link", json!({"item": report_id})).await;
@@ -2243,6 +2714,125 @@ async fn scenario() {
     t.ok(&alice, "delete_forever", json!({"item": brief})).await;
     assert_eq!(t.scalar("select count(*) from coedit_doc where tenant_id = $1 and id = $2", Some(brief)).await, 0);
     assert_eq!(t.scalar("select count(*) from drive_doc_words where tenant_id = $1 and file = $2", Some(brief)).await, 0, "its words go too");
+
+    {
+        // drive-4: a version of a live document is put back in place, for everyone who has it open, and the text as it was is kept.
+        macro_rules! seen {
+            ($u:expr, $f:expr) => {
+                t.ok($u, "list_versions", json!({"file": $f})).await["live_seen"].as_i64().expect("a live document says its last change")
+            };
+        }
+        let plan = uid(&t.ok(&alice, "create_document", json!({"title": "Plan", "markdown": "# Plan\n\nGoals"})).await);
+        t.ok(&alice, "append_to_document", json!({"file": plan, "markdown": "Risks"})).await;
+        let changes = t.scalar("select count(*) from coedit_update where tenant_id = $1 and doc = $2", Some(plan)).await;
+        // (a) a_live_document_is_restored_in_place
+        let restored = t.ok(&alice, "restore_version", json!({"file": plan, "version": 1, "in_place": true, "seen": seen!(&alice, plan)})).await;
+        assert_eq!(
+            (restored["restored_from"].as_i64(), restored["kept_as"].as_i64(), restored["unchanged"].as_bool()),
+            (Some(1), Some(2), Some(false)),
+            "{restored}"
+        );
+        let now = t.ok(&alice, "read_document", json!({"file": plan, "format": "text"})).await["content"].as_str().unwrap().to_string();
+        assert!(now.contains("Goals") && !now.contains("Risks"), "the document reads as version 1: {now}");
+        let versions = t.ok(&alice, "list_versions", json!({"file": plan})).await;
+        assert_eq!((versions["versions"][0]["version"].as_i64(), versions["versions"][0]["comment"].as_str()), (Some(2), Some("Before restoring version 1")));
+        let before = t.ok(&alice, "read_document", json!({"file": plan, "format": "text", "version": 2})).await["content"].as_str().unwrap().to_string();
+        assert!(before.contains("Risks"), "what it said is kept as a version: {before}");
+        // (b) the_restore_is_one_change_others_receive
+        assert_eq!(
+            t.scalar("select count(*) from coedit_update where tenant_id = $1 and doc = $2", Some(plan)).await,
+            changes + 1,
+            "one change in the document's sequence"
+        );
+        // (c) restoring_what_it_already_says_changes_nothing
+        let activity = "select count(*) from e_drive_activity where tenant_id = $1 and file = $2 and action = 'Restore Version'";
+        let (logged, kept) =
+            (t.scalar(activity, Some(plan)).await, t.scalar("select count(*) from e_drive_file_version where tenant_id = $1 and file = $2", Some(plan)).await);
+        let again = t.ok(&alice, "restore_version", json!({"file": plan, "version": 1, "in_place": true, "seen": seen!(&alice, plan)})).await;
+        assert_eq!((again["unchanged"].as_bool(), again["kept_as"].is_null()), (Some(true), true), "{again}");
+        assert_eq!(t.scalar(activity, Some(plan)).await, logged, "no activity");
+        assert_eq!(t.scalar("select count(*) from e_drive_file_version where tenant_id = $1 and file = $2", Some(plan)).await, kept, "no version");
+        assert_eq!(t.scalar("select count(*) from coedit_update where tenant_id = $1 and doc = $2", Some(plan)).await, changes + 1, "no second change");
+        // (d) restore_in_place_needs_edit: a commenter and a stranger are refused, and nothing changes
+        t.ok(&alice, "share", json!({"item": plan, "email": "bob@acme.test", "permission": "Comment"})).await;
+        t.ok(&alice, "append_to_document", json!({"file": plan, "markdown": "More"})).await;
+        let changes = t.scalar("select count(*) from coedit_update where tenant_id = $1 and doc = $2", Some(plan)).await;
+        assert_eq!(
+            code(&t.no(&bob, "restore_version", json!({"file": plan, "version": 1, "in_place": true, "seen": 0})).await),
+            "forbidden",
+            "commenters only read"
+        );
+        t.hidden(&frank, "restore_version", json!({"file": plan, "version": 1, "in_place": true, "seen": 0})).await;
+        assert_eq!(t.scalar("select count(*) from coedit_update where tenant_id = $1 and doc = $2", Some(plan)).await, changes, "refused: nothing changed");
+        assert!(t.ok(&alice, "read_document", json!({"file": plan, "format": "text"})).await["content"].as_str().unwrap().contains("More"));
+        // (e) in_place_is_for_live_documents
+        let ordinary = uid(&t.upload(&alice, alice.root, "plain-check.docx", b"not a live document").await);
+        let e = t.no(&alice, "restore_version", json!({"file": ordinary, "version": 1, "in_place": true, "seen": 0})).await;
+        assert_eq!(code(&e), "validation_failed");
+        assert!(e.to_string().contains("in_place"), "{e}");
+        // (h) a_newer_change_refuses_the_restore: someone typed after the list was read
+        t.ok(&alice, "share", json!({"item": plan, "email": "bob@acme.test", "permission": "Edit"})).await;
+        let looked = seen!(&alice, plan);
+        let versions_before = t.scalar("select count(*) from e_drive_file_version where tenant_id = $1 and file = $2", Some(plan)).await;
+        t.ok(&bob, "append_to_document", json!({"file": plan, "markdown": "Bob's words"})).await;
+        let e = t.no(&alice, "restore_version", json!({"file": plan, "version": 1, "in_place": true, "seen": looked})).await;
+        assert!(code(&e) == "conflict" && e.to_string().contains("the document changed since you looked at it"), "{e}");
+        let still = t.ok(&alice, "read_document", json!({"file": plan, "format": "text"})).await["content"].as_str().unwrap().to_string();
+        assert!(still.trim_end().ends_with("Bob's words"), "Bob's words are still there: {still}");
+        assert_eq!(
+            t.scalar("select count(*) from e_drive_file_version where tenant_id = $1 and file = $2", Some(plan)).await,
+            versions_before,
+            "no version made"
+        );
+        let now = seen!(&alice, plan);
+        assert!(now > looked, "the list moved on");
+        let done = t.ok(&alice, "restore_version", json!({"file": plan, "version": 1, "in_place": true, "seen": now})).await;
+        assert_eq!(done["unchanged"], json!(false), "{done}");
+        // (i) in_place_without_seen_is_refused
+        let e = t.no(&alice, "restore_version", json!({"file": plan, "version": 1, "in_place": true})).await;
+        assert_eq!(code(&e), "validation_failed");
+        assert!(e.to_string().contains("list_versions answers it as live_seen"), "{e}");
+        // (j) a_viewer_is_refused_by_the_platform_too: past restore_version's own Edit check, the platform asks the document's host
+        t.ok(&alice, "share", json!({"item": plan, "email": "bob@acme.test", "permission": "View"})).await;
+        {
+            let to = coedit::encode(&typed(&["anything"]));
+            let mut tx = k.db.tenant_tx(tenant).await.unwrap();
+            let e = k.replace_document(&bob.ctx, &mut tx, "drive", plan, None, &to, seen!(&alice, plan)).await.expect_err("a viewer cannot put a version back");
+            assert!(code(&e) == "forbidden" && e.to_string().contains("not put a version of it back"), "{e}");
+        }
+        // (k) list_versions_of_an_ordinary_file_says_live_seen_null
+        assert!(t.ok(&alice, "list_versions", json!({"file": ordinary})).await["live_seen"].is_null());
+        // (f) a_document_never_opened_live_is_restored_from_its_version
+        let cold = uid(&t.ok(&alice, "create_document", json!({"title": "Cold", "markdown": "First words"})).await);
+        let second = typed(&["Second words"]);
+        host.saved(&k, tenant, cold, &coedit::encode(&second), &coedit::plain_text(&second), &[alice.id]).await.unwrap();
+        assert_eq!(t.scalar("select count(*) from coedit_doc where tenant_id = $1 and id = $2", Some(cold)).await, 0, "never opened live");
+        let back = t.ok(&alice, "restore_version", json!({"file": cold, "version": 1, "in_place": true, "seen": seen!(&alice, cold)})).await;
+        assert_eq!((back["restored_from"].as_i64(), back["unchanged"].as_bool()), (Some(1), Some(false)), "{back}");
+        let text = t.ok(&alice, "read_document", json!({"file": cold, "format": "text"})).await["content"].as_str().unwrap().to_string();
+        assert!(text.contains("First words") && !text.contains("Second words"), "{text}");
+        // (g) a_failed_keep_rolls_the_restore_back: the workspace's room for the kept version is gone
+        let hank = t.user("hank@acme.test", &["Drive User"]).await;
+        let tight = uid(&t.ok(&hank, "create_document", json!({"title": "Tight", "markdown": "Kept words"})).await);
+        t.ok(&hank, "append_to_document", json!({"file": tight, "markdown": "Typed since"})).await;
+        let used = t.used(hank.space).await;
+        k.update(&erin.ctx, "DriveSpace", hank.space, obj(json!({"quota_mb": 1})), None).await.expect("an administrator sets a quota");
+        t.exec(&format!("update e_drive_space set used_bytes = {} where tenant_id = $1 and id = $2", 1 << 20), hank.space).await;
+        let changes = t.scalar("select count(*) from coedit_update where tenant_id = $1 and doc = $2", Some(tight)).await;
+        let e = t.no(&hank, "restore_version", json!({"file": tight, "version": 1, "in_place": true, "seen": seen!(&hank, tight)})).await;
+        assert!(e.to_string().contains("storage quota exceeded"), "{e}");
+        assert_eq!(
+            t.scalar("select count(*) from coedit_update where tenant_id = $1 and doc = $2", Some(tight)).await,
+            changes,
+            "the replacement rolled back with it"
+        );
+        assert!(
+            t.ok(&hank, "read_document", json!({"file": tight, "format": "text"})).await["content"].as_str().unwrap().contains("Typed since"),
+            "nothing typed is lost"
+        );
+        t.exec(&format!("update e_drive_space set used_bytes = {used} where tenant_id = $1 and id = $2"), hank.space).await;
+        t.consistent().await;
+    }
 
     // Templates for new Office files: Drive's own, built here, and the workspace's, which a Drive
     // administrator saves from a file as it was then.

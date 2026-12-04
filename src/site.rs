@@ -32,7 +32,9 @@ impl Site for DriveSite {
         let p: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
         match (method, p.as_slice()) {
             // A save (`/contents`) and a Save As (`PUT_RELATIVE` on the file itself) carry the file.
-            ("POST", ["upload"] | ["files", _, "versions"] | ["wopi", "files", _, "contents"] | ["wopi", "files", _]) => max_file_bytes(),
+            ("PUT", ["dav", ..]) | ("POST", ["upload"] | ["files", _, "versions"] | ["wopi", "files", _, "contents"] | ["wopi", "files", _]) => {
+                max_file_bytes()
+            }
             _ => self.max_body(),
         }
     }
@@ -278,6 +280,12 @@ async fn app(k: &Kernel, ctx: &Ctx, req: &SiteRequest, path: &[&str]) -> Result<
             }
             return Ok(SiteResponse::json(201, &res?));
         }
+        // WebDAV (src/dav.rs): the platform's `/api/dav/drive/` route hands every method here.
+        (_, ["dav", rest @ ..]) => return crate::dav::handle(k, ctx, req, rest).await,
+        // What Drive made of a file (design S7, 2.5, 2.6): its card's picture, its preview, a picture in a size asked for.
+        ("GET", ["files", file, "thumbnail"]) => return crate::derive::images::serve(k, ctx, id(file)?, false, p.int("v")?).await,
+        ("GET", ["files", file, "preview"]) => return crate::derive::images::serve(k, ctx, id(file)?, true, p.int("v")?).await,
+        ("GET", ["files", file, "image", asked]) => return crate::derive::images::serve_image(k, ctx, id(file)?, asked, p.int("v")?).await,
         ("GET", ["files", file, "content"]) => {
             let how = files::access_log(p.flag("thumb"), p.flag("inline"), req.headers.get("range").and_then(Value::as_str));
             return download(k, ctx, id(file)?, &p, how).await;

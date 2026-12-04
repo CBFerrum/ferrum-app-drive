@@ -121,6 +121,23 @@ export function DetailsPanel({
         <dt>{tr("Your access")}</dt>
         <dd>{isolate(roleLabel(item.permission))}</dd>
       </dl>
+      {item.kind === "file" && item.scan && (
+        <p className="drive-scan">
+          <Badge tone={item.scan === "clean" ? "green" : "neutral"}>{item.scan === "clean" ? tr("Scanned") : tr("Not scanned")}</Badge>
+          {item.text_state?.state === "done" && <span className="faint"> {item.text_state.kind === "ocr" ? tr("Searchable after text recognition") : tr("Searchable")}</span>}
+          {(item.text_state?.state === "failed" || item.text_state?.state === "skipped") && (
+            <span className="faint"> {tr("Not searchable: {note}", { note: isolate(item.text_state.note ?? "") })}</span>
+          )}
+        </p>
+      )}
+      {item.custody && (item.custody.held || item.custody.kept_until) && (
+        <p className="drive-custody" role="status">
+          {item.custody.held && <Badge tone="red">{item.custody.held_inside ? tr("Holds items on legal hold") : tr("On legal hold")}</Badge>}{" "}
+          {item.custody.kept_until && (
+            <Badge tone="amber">{tr("Kept until {date} by {policy}", { date: isolate(formatDateTime(item.custody.kept_until)), policy: isolate(item.custody.kept_by ?? "") })}</Badge>
+          )}
+        </p>
+      )}
       {present.length > 0 && (
         <p className="drive-present" role="status">
           <Badge tone="green">{tr("Now")}</Badge> {isolate(presenceLabel(present))}

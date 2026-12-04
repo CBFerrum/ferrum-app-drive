@@ -154,6 +154,8 @@ pub async fn run(k: &Kernel, ctx: &Ctx, tx: &mut Tx, space: &Space, name: &str, 
         "copy" => copy(k, ctx, tx, g, &p).await,
         "trash" => trash(k, ctx, tx, g, &p).await,
         "restore" => restore(k, ctx, tx, g, &p).await,
+        "transfer_ownership" => crate::custody::transfer(k, ctx, tx, g, &p).await,
+        "set_focal_point" => crate::derive::images::set_focal_point(k, ctx, tx, g, &p).await,
         "delete_forever" => delete_forever(ctx, tx, g, &p).await,
         "empty_trash" => empty_trash(ctx, tx, g, &p).await,
         "check_out" => files::check_out(k, ctx, tx, g, &p).await,
@@ -302,9 +304,12 @@ fn search_branch(qb: &mut QueryBuilder<Postgres>, ctx: &Ctx, g: &Grants, kind: K
         let pattern = format!("%{}%", q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
         qb.push(" and (a.name ilike ").push_bind(pattern);
         if kind == Kind::File {
-            // Documents edited live are found by what they say too.
+            // Files are found by what they say too: documents edited live, and the words made of PDFs and Office files (drive_derivative).
             qb.push(
-                " or exists (select 1 from drive_doc_words w where w.tenant_id = a.tenant_id and w.file = a.id and w.search @@ websearch_to_tsquery('simple', ",
+                " or exists (select 1 from drive_doc_words w where w.tenant_id = a.tenant_id and w.file = a.id and not exists (select 1 \
+                 from e_drive_file_version cv join file_object co on co.tenant_id = cv.tenant_id and co.id::text = cv.stored_file \
+                 where cv.tenant_id = a.tenant_id and cv.id = a.current_version and co.scan_status = 'infected') \
+                 and w.search @@ websearch_to_tsquery('simple', ",
             )
             .push_bind(q.to_string())
             .push("))");
@@ -394,11 +399,14 @@ async fn search(tx: &mut Tx, ctx: &Ctx, g: &Grants, p: &Params<'_>) -> Out {
         v["path"] = json!(path);
     }
     if let Some(q) = query {
-        let ids: Vec<Uuid> = items.iter().filter(|i| crate::docs::is_live(i)).map(|i| i.id).collect();
+        let ids: Vec<Uuid> = items.iter().filter(|i| i.kind == Kind::File).map(|i| i.id).collect();
         let found: HashMap<Uuid, String> = sqlx::query_as::<_, (Uuid, String)>(
             "select file, ts_headline('simple', replace(words, E'\\n', ' · '), websearch_to_tsquery('simple', $3), \
              'MaxFragments=1, MaxWords=20, MinWords=8, ShortWord=2, StartSel=«, StopSel=»') \
-             from drive_doc_words where tenant_id = $1 and file = any($2) and search @@ websearch_to_tsquery('simple', $3)",
+             from drive_doc_words w where w.tenant_id = $1 and w.file = any($2) and w.search @@ websearch_to_tsquery('simple', $3) \
+             and not exists (select 1 from e_drive_file f join e_drive_file_version cv on cv.tenant_id = f.tenant_id and cv.id = f.current_version \
+             join file_object co on co.tenant_id = cv.tenant_id and co.id::text = cv.stored_file \
+             where f.tenant_id = w.tenant_id and f.id = w.file and co.scan_status = 'infected')",
         )
         .bind(ctx.tenant)
         .bind(&ids)
@@ -594,6 +602,37 @@ async fn item_info(tx: &mut Tx, ctx: &Ctx, g: &Grants, p: &Params<'_>) -> Out {
     let mut out = item.json(item.level(g), star.contains(&item.id));
     out["breadcrumbs"] = json!(tree::breadcrumbs(tx, ctx.tenant, g, &item).await?);
     out["path"] = json!(paths(tx, ctx.tenant, g, std::slice::from_ref(&item)).await?.pop());
+    out["custody"] = crate::custody::details(tx, ctx.tenant, &item).await?;
+    out["owned"] = json!(item.owner.as_deref() == Some(g.email.as_str()));
+    if item.kind == Kind::File {
+        // The malware scanner's word on the current version, and whether its words are searchable.
+        let current: Option<(String, Option<String>)> = sqlx::query_as(
+            "select o.scan_status, o.id::text from e_drive_file f join e_drive_file_version v on v.tenant_id = f.tenant_id and v.id = f.current_version \
+             join file_object o on o.tenant_id = v.tenant_id and o.id::text = v.stored_file where f.tenant_id = $1 and f.id = $2",
+        )
+        .bind(ctx.tenant)
+        .bind(item.id)
+        .fetch_optional(&mut **tx)
+        .await?;
+        out["scan"] = json!(current.as_ref().map(|c| c.0.clone()));
+        let text: Option<(String, String, Option<String>)> = match current.and_then(|c| c.1).and_then(|o| o.parse::<Uuid>().ok()) {
+            Some(object) => {
+                sqlx::query_as(
+                    "select kind, state, note from drive_derivative where tenant_id = $1 and source = $2 and kind in ('text', 'ocr') \
+                     order by (kind = 'ocr') desc, created_at desc limit 1",
+                )
+                .bind(ctx.tenant)
+                .bind(object)
+                .fetch_optional(&mut **tx)
+                .await?
+            }
+            None => None,
+        };
+        out["text_state"] = match text {
+            Some((kind, state, note)) => json!({"kind": kind, "state": state, "note": note}),
+            None => json!({"kind": "text", "state": null, "note": null}),
+        };
+    }
     let counts: (i64, i64) = match item.kind {
         Kind::File => {
             sqlx::query_as(
@@ -949,6 +988,17 @@ async fn move_item(k: &Kernel, ctx: &Ctx, tx: &mut Tx, g: &Grants, p: &Params<'_
         return Err(Error::invalid("a folder cannot be moved into itself or into a folder inside it"));
     }
     files::check_lock(ctx, &item)?;
+    relocate(k, ctx, tx, &item, &dest, &item.name).await?;
+    let moved = reload(tx, ctx.tenant, item.kind, item.id).await?;
+    tree::log(tx, ctx, &moved, "Move", json!({"from": item.parent, "to": dest.id})).await?;
+    Ok(moved.json(moved.level(g), false))
+}
+
+/// Puts `item` inside `dest` (both locked, the caller's checks made: rights, cycles, check-out) under `name`: refuses a
+/// tree nested too deep or a name taken there, moves the bytes of every version to the new payer's quota when the tree
+/// changes hands, and rewrites the place (parent, top folder, enclosing folders, owner) of the item and everything in it.
+/// What `move` does after its checks, and what a transfer of ownership does after its own.
+pub(crate) async fn relocate(k: &Kernel, ctx: &Ctx, tx: &mut Tx, item: &Item, dest: &Item, name: &str) -> Result<()> {
     let prefix = dest.child_ancestors();
     if item.kind == Kind::Folder {
         let deepest: Option<i32> = sqlx::query_scalar("select max(jsonb_array_length(ancestors)) from e_drive_folder where tenant_id = $1 and ancestors ? $2")
@@ -961,15 +1011,18 @@ async fn move_item(k: &Kernel, ctx: &Ctx, tx: &mut Tx, g: &Grants, p: &Params<'_
             return Err(Error::invalid(format!("folders nest at most {MAX_DEPTH} levels deep")));
         }
     }
-    tree::ensure_free(tx, ctx.tenant, Some(dest.id), &item.name, Some(item.id)).await?;
+    tree::ensure_free(tx, ctx.tenant, Some(dest.id), name, Some(item.id)).await?;
     let (from, into) = (tree::payer(tx, ctx.tenant, item.top()).await?, tree::payer(tx, ctx.tenant, dest.top()).await?);
     if from != into {
-        let bytes = tree::subtree_bytes(tx, ctx.tenant, &item).await?;
+        let bytes = tree::subtree_bytes(tx, ctx.tenant, item).await?;
         tree::charge(tx, ctx.tenant, into, bytes).await?;
         tree::charge(tx, ctx.tenant, from, -bytes).await?;
     }
-    let values =
+    let mut values =
         entity_values(&[(item.kind.parent_col(), json!(dest.id)), ("root", json!(dest.top())), ("ancestors", json!(prefix)), ("owner", json!(dest.owner))]);
+    if name != item.name {
+        values.insert("name".into(), json!(name));
+    }
     k.update_tx(&elevated(ctx), tx, item.kind.entity(), item.id, values, None).await?;
     if item.kind == Kind::Folder {
         // Everything inside: replace the enclosing folders up to and including the moved one.
@@ -991,9 +1044,7 @@ async fn move_item(k: &Kernel, ctx: &Ctx, tx: &mut Tx, g: &Grants, p: &Params<'_
             .await?;
         }
     }
-    let moved = reload(tx, ctx.tenant, item.kind, item.id).await?;
-    tree::log(tx, ctx, &moved, "Move", json!({"from": item.parent, "to": dest.id})).await?;
-    Ok(moved.json(moved.level(g), false))
+    Ok(())
 }
 
 /// `copy`: a file, or a folder with everything in it that is out of the trash (current versions
@@ -1112,6 +1163,10 @@ async fn restore(k: &Kernel, ctx: &Ctx, tx: &mut Tx, g: &Grants, p: &Params<'_>)
 pub async fn purge(ctx: &Ctx, tx: &mut Tx, item: &Item) -> Result<i64> {
     // Nothing is created in, moved within or restored into this tree meanwhile.
     tree::lock_trees(tx, ctx.tenant, &[], &[item.top()]).await?;
+    // A legal hold and a retention policy come before any byte goes: nothing held or kept is deleted for good.
+    if let Some(why) = crate::custody::barrier(tx, ctx.tenant, item).await? {
+        return Err(Error::Conflict(why));
+    }
     let key = item.id.to_string();
     let files: Vec<Uuid> = match item.kind {
         Kind::File => vec![item.id],
@@ -1171,14 +1226,21 @@ async fn empty_trash(ctx: &Ctx, tx: &mut Tx, g: &Grants, p: &Params<'_>) -> Out 
     let items = trash_items(tx, ctx, g, p.uuid("root")?, Level::Manage).await?;
     let mut freed = 0;
     let mut deleted = 0;
+    let mut stayed = 0;
     for item in items.iter().take(200) {
         // A folder purged earlier in this loop may have taken this item with it.
         if tree::load_kind(tx, ctx.tenant, item.kind, item.id, true).await?.is_some() {
+            // Held or kept items stay in the trash; the answer says how many.
+            tree::lock_trees(tx, ctx.tenant, &[], &[item.top()]).await?;
+            if crate::custody::barrier(tx, ctx.tenant, item).await?.is_some() {
+                stayed += 1;
+                continue;
+            }
             freed += purge(ctx, tx, item).await?;
             deleted += 1;
         }
     }
-    Ok(json!({"deleted": deleted, "freed_bytes": freed, "more": items.len() > 200}))
+    Ok(json!({"deleted": deleted, "freed_bytes": freed, "more": items.len() > 200, "stayed": stayed}))
 }
 
 /// `star` / `unstar`: the caller's own bookmarks.

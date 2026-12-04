@@ -7,7 +7,7 @@
 
 <br>
 
-[![Version](https://img.shields.io/badge/version-0.25.0-ca8a04?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.27.0-ca8a04?style=flat-square)](CHANGELOG.md)
 [![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue?style=flat-square)](LICENSE)
 [![Ferrum platform](https://img.shields.io/badge/runs%20on-Ferrum-2f5bea?style=flat-square)](https://github.com/CBFerrum/Ferrum)
 [![CI](https://github.com/CBFerrum/ferrum-app-drive/actions/workflows/ci.yml/badge.svg)](https://github.com/CBFerrum/ferrum-app-drive/actions/workflows/ci.yml)
@@ -38,7 +38,7 @@ Ferrum Drive is for teams that use Google Drive, OneDrive or Dropbox and want th
 
 | | |
 |---|---|
-| 📦 **Version** | 0.25.0 |
+| 📦 **Version** | 0.27.0 |
 | 🖥️ **Kind** | Its own interface: four launcher apps, Drive at `/drive/`, Sheets at `/sheets/`, Slides at `/slides/` and PDF at `/pdf/` |
 | ➕ **What it adds** | 12 entities (with team members) in one package, 2 roles, 5 reports, 4 launcher apps, 3 intents, a contextual side panel, bar search, a public link page and an add-on for browser editors |
 | 🧱 **Depends on** | The platform's `core` package. Nothing else is required |
@@ -187,9 +187,12 @@ Ferrum Drive is for teams that use Google Drive, OneDrive or Dropbox and want th
 
 ### 🕒 Versions and locks
 
-- **Upload a new version** of a file, name a version and keep it, restore or download any version. Drive says how many versions it keeps (set by the administrator). A kept version is never pruned and does not count against the limit (at most 25 kept per file).
+- **Upload a new version** of a file, name a version and keep it, restore or download any version. A document edited live has its version restored in place (everyone who has it open sees it come back at once, and the text as it was is kept as a version) or as a copy beside it. Drive says how many versions it keeps (set by the administrator). A kept version is never pruned and does not count against the limit (at most 25 kept per file).
 - **A name clash asks once:** keep both, replace as a new version, or skip, for one file or for all.
 - **Restore.** Restoring an old version adds it again as the newest. For a live document it makes a copy beside it, called "Name (version N)".
+- **What Drive makes of files.** Words of PDFs, Office files and text (found by search), thumbnails, previews, PDFs of Office files, pictures in sizes and presets with a focal point, video posters, web copies and subtitles (an ffmpeg the operator provides), the words of scanned PDFs (a Tika-compatible service the operator provides); all made by jobs in confined helpers, once per version, and asked for by other apps through File Result Requests. Audio, archives and plain text keep an icon.
+- **WebDAV.** (The litmus suite, `litmus http://<host>/api/dav/drive/ <email> <app-password>`, is a manual check.) Mount Drive at `https://<host>/api/dav/drive/` with an app password (Windows over https, macOS Finder, Linux, rclone, Mountain Duck). Not the Nextcloud or ownCloud desktop clients, nor Google's or Microsoft's own sync clients.
+- **Legal holds, retention and ownership.** An item under a legal hold (or holding one) is never deleted for good and keeps every version; a Retention Policy keeps files for a minimum number of days and can send untouched files to the trash; `transfer_ownership` gives an item to another person, counted in their quota, the giver keeping the access asked for.
 - **One editor at a time.** One editor lock per file, shared by the online editor and browser editors, records who holds it. Others open the file read-only and are told who is editing, and uploads and restores are refused until the session closes.
 - **Check out and check in** are available as actions to people and AI agents; the screens show a Checked out badge.
 
@@ -438,6 +441,8 @@ What you can do in a spreadsheet or a deck is decided by the office editor your 
 
 ### ✅ Recently shipped
 
+- [x] **0.27.0**: A live document's version can be put back in place, Drive makes words, thumbnails, previews, PDFs, pictures in set sizes, posters and subtitles of files (search finds PDF and Office files by their words), Drive mounts as WebDAV, and the item menu can transfer ownership and set a picture's focal point.
+- [x] **0.26.0**: Items under a legal hold or a retention policy are never deleted for good or pruned, retention policies can trash untouched files, and an item can be given to someone else.
 - [x] **0.25.0**: A team folder can start with its members through the gate, and a signed-in customer opens a share link like anyone.
 - [x] **0.24.0**: Adding a file uploaded in parts and keeping a browser editor's lock are actions an agent can run too.
 - [x] **0.23.0**: Every action says what it takes, does and answers, so another app or an agent can run it through the platform's gate.
@@ -567,7 +572,7 @@ CHANGELOG.md          what changed in each version
 
 ## 📜 Changelog
 
-Every release is described in [CHANGELOG.md](CHANGELOG.md). The latest is **0.25.0**.
+Every release is described in [CHANGELOG.md](CHANGELOG.md). The latest is **0.27.0**.
 
 ## 🤝 Contributing
 
