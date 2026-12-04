@@ -1532,7 +1532,8 @@ async fn scenario() {
                 t.site(Some(&ctx), &method, &path, &[], &h, body).await
             }
         };
-        let body = |r: &ferrum_kernel::SiteResponse| String::from_utf8_lossy(&r.body).to_string();
+        // A listing names collections by their addresses (percent-encoded, as clients read them): spaces read back as spaces.
+        let body = |r: &ferrum_kernel::SiteResponse| String::from_utf8_lossy(&r.body).replace("%20", " ");
         let file_id = |name: &'static str, owner: &'static str| {
             let k = k.clone();
             async move {

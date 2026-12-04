@@ -207,7 +207,11 @@ pub async fn serve_image(k: &Kernel, ctx: &Ctx, file: Uuid, asked: &str, version
     if !d.content_type.starts_with("image/") {
         return Err(Error::NotFound("image".into()));
     }
-    let canonical = resolve(&mut tx, ctx.tenant, &from_url(asked), false).await.map_err(|e| Error::field("spec", e))?;
+    let named = from_url(asked);
+    // A preset's picture is the workspace's own size, kept like a thumbnail: not an on-request variant (no eviction, not
+    // counted in the twenty a version may have made for addresses).
+    let preset = named.get("preset").is_some();
+    let canonical = resolve(&mut tx, ctx.tenant, &named, false).await.map_err(|e| Error::field("spec", e))?;
     let focal = focal_tx(&mut tx, ctx.tenant, d.object).await?;
     let known: bool =
         sqlx::query_scalar("select exists (select 1 from drive_derivative where tenant_id = $1 and source = $2 and kind = 'image' and spec_digest = $3)")
@@ -217,17 +221,19 @@ pub async fn serve_image(k: &Kernel, ctx: &Ctx, file: Uuid, asked: &str, version
             .fetch_one(&mut *tx)
             .await?;
     if !known {
-        let held: i64 = sqlx::query_scalar("select count(*) from drive_derivative where tenant_id = $1 and source = $2 and on_request")
-            .bind(ctx.tenant)
-            .bind(d.object)
-            .fetch_one(&mut *tx)
-            .await?;
-        if held >= MOST_ON_REQUEST {
-            return Err(Error::TooManyRequests("this picture has as many sizes made for addresses as it may: use a preset".into()));
+        if !preset {
+            let held: i64 = sqlx::query_scalar("select count(*) from drive_derivative where tenant_id = $1 and source = $2 and on_request")
+                .bind(ctx.tenant)
+                .bind(d.object)
+                .fetch_one(&mut *tx)
+                .await?;
+            if held >= MOST_ON_REQUEST {
+                return Err(Error::TooManyRequests("this picture has as many sizes made for addresses as it may: use a preset".into()));
+            }
         }
         super::too_many(&mut tx, ctx.tenant).await?;
     }
-    let derivative = ensure(&mut tx, ctx.tenant, d.object, Kind::Image, &canonical, focal, true).await?;
+    let derivative = ensure(&mut tx, ctx.tenant, d.object, Kind::Image, &canonical, focal, !preset).await?;
     tx.commit().await?;
     let mut derivative = derivative;
     if derivative.state == "queued" && d.file.size <= NOW_BYTES {
