@@ -207,6 +207,9 @@ impl DocHook for RequestHook {
                 ))
             }
             "rerun" => {
+                if !Grants::load(hc.tx, hc.ctx).await?.admin {
+                    return Err(Error::Forbidden("only a Drive administrator may make a result again".into()));
+                }
                 let d = derivative.ok_or_else(|| Error::invalid("this request has no result to make again"))?;
                 let again = sqlx::query("update drive_derivative set state = 'queued', note = null where tenant_id = $1 and id = $2 and state <> 'running'")
                     .bind(tenant)

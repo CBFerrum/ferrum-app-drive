@@ -1003,8 +1003,8 @@
         completion: "What was made, as it is now: the file's id, the words for text and ocr (200,000 characters at most), or why there is none"
     - name: rerun
       label: Make Again
+      # Drive administrators only: checked by Drive's hook (a role on an action needs effects).
       permission: write
-      roles: [Drive Administrator]
       contract:
         effect: transactional_action
         returns: {type: object, properties: {id: {type: string}, state: {type: string}}}

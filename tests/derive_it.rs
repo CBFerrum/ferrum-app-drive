@@ -169,7 +169,6 @@ fn request(tenant: Uuid, user: &Ctx, method: &str, path: &str) -> SiteRequest {
 }
 
 struct U {
-    id: Uuid,
     ctx: Ctx,
     space: Uuid,
     root: Uuid,
@@ -188,7 +187,7 @@ impl T {
         let ctx = self.k.load_ctx(self.tenant, id, None, "it".into()).await.expect("ctx");
         let r = self.site(&ctx, "GET", "/space").await.expect("space");
         let s: Value = serde_json::from_slice(&r.body).unwrap();
-        U { id, ctx, space: s["id"].as_str().unwrap().parse().unwrap(), root: s["root_folder"].as_str().unwrap().parse().unwrap() }
+        U { ctx, space: s["id"].as_str().unwrap().parse().unwrap(), root: s["root_folder"].as_str().unwrap().parse().unwrap() }
     }
     async fn site(&self, ctx: &Ctx, method: &str, path: &str) -> ferrum_kernel::Result<SiteResponse> {
         let site = self.k.hooks.site("drive").expect("drive site").clone();
@@ -403,7 +402,7 @@ async fn scenario() {
                     json!({"values": {"source": words_object, "kind": "text"}}),
                 )
                 .key(&key);
-                let out = k.call_tx(&probe, &system, &mut tx, &inv).await.map(|r| r.result);
+                let out = k.call_tx(probe, &system, &mut tx, &inv).await.map(|r| r.result);
                 tx.commit().await.unwrap();
                 out
             }

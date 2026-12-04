@@ -320,8 +320,8 @@ fn header<'a>(r: &'a SiteResponse, name: &str) -> Option<&'a str> {
 
 #[test]
 fn drive_end_to_end() {
-    // Same runtime shape as the server: unoptimized async hook chains need more than 2 MiB.
-    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().thread_stack_size(16 << 20).build().unwrap();
+    // Unoptimized async hook chains under one long scenario need far more than 2 MiB (16 overflowed on 4 Dec).
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().thread_stack_size(64 << 20).build().unwrap();
     rt.block_on(async { tokio::spawn(scenario()).await.unwrap() });
 }
 
