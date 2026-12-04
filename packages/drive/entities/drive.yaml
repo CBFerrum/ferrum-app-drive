@@ -368,8 +368,8 @@
       permission: read
       params:
         - {name: file, label: Picture, required: true}
-        - {name: x, label: Across (0 to 1), type: float}
-        - {name: y, label: Down (0 to 1), type: float}
+        - {name: x, label: Across (0 to 1), type: decimal}
+        - {name: y, label: Down (0 to 1), type: decimal}
       contract:
         effect: transactional_action
         returns: {type: object, properties: {file: {type: string}, focal_x: {type: [number, "null"]}, focal_y: {type: [number, "null"]}}}

@@ -109,8 +109,10 @@ pub async fn set_focal_point(k: &Kernel, ctx: &Ctx, tx: &mut Tx, g: &Grants, p: 
     let part = |key: &str| -> Result<Option<f64>> {
         match p.0.get(key) {
             None | Some(Value::Null) => Ok(None),
+            // A decimal parameter may come as a number or as its text.
             Some(v) => v
                 .as_f64()
+                .or_else(|| v.as_str().and_then(|t| t.trim().parse::<f64>().ok()))
                 .filter(|n| (0.0..=1.0).contains(n))
                 .map(|n| Some((n * 10_000.0).round() / 10_000.0))
                 .ok_or_else(|| Error::field(key, "is from 0 to 1")),
