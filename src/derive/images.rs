@@ -83,7 +83,7 @@ pub(crate) async fn resolve(tx: &mut Tx, tenant: Uuid, asked: &Value, app: bool)
 /// The focal point of the picture a stored file is the bytes of (the Drive file's), in a transaction.
 pub(crate) async fn focal_tx(tx: &mut Tx, tenant: Uuid, source: Uuid) -> Result<Option<(f64, f64)>> {
     let row: Option<(Option<f64>, Option<f64>)> = sqlx::query_as(
-        "select f.focal_x, f.focal_y from file_object o join e_drive_file f on f.tenant_id = o.tenant_id and f.id = o.record_id \
+        "select f.focal_x::float8, f.focal_y::float8 from file_object o join e_drive_file f on f.tenant_id = o.tenant_id and f.id = o.record_id \
          where o.tenant_id = $1 and o.id = $2 and o.entity = 'DriveFile'",
     )
     .bind(tenant)

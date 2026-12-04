@@ -758,8 +758,8 @@
     - {name: content_type, type: data, read_only: true, description: "Detected from the file's bytes, never from what the uploader claimed"}
     - {name: size, type: int, label: Size (Bytes), read_only: true, in_list: true}
     - {name: sha256, type: data, label: SHA-256, read_only: true}
-    - {name: focal_x, type: float, label: Focal Point X, min: 0, max: 1, read_only: true, description: "Where a picture's covers are centred, across it from 0 to 1"}
-    - {name: focal_y, type: float, label: Focal Point Y, min: 0, max: 1, read_only: true, description: "Where a picture's covers are centred, down it from 0 to 1"}
+    - {name: focal_x, type: decimal, label: Focal Point X, min: 0, max: 1, read_only: true, description: "Where a picture's covers are centred, across it from 0 to 1"}
+    - {name: focal_y, type: decimal, label: Focal Point Y, min: 0, max: 1, read_only: true, description: "Where a picture's covers are centred, down it from 0 to 1"}
     - {name: version_no, type: int, label: Version, read_only: true, in_list: true}
     - {name: current_version, type: link, to: DriveFileVersion, read_only: true, on_delete: set_null}
     - {name: modified_at, type: datetime, read_only: true, in_list: true, description: "When the current version arrived"}

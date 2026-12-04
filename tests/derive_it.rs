@@ -532,7 +532,7 @@ async fn scenario() {
     }
     // 11b. video_without_ffmpeg_is_skipped
     {
-        ferrum_kernel::env::set(vec![("FERRUM_DRIVE_FFMPEG".to_string(), None)]);
+        ferrum_kernel::env::set([("FERRUM_DRIVE_FFMPEG".to_string(), None)].into_iter().collect());
         let video = t.upload(&alice, "clip2.mp4", &mp4()).await;
         let object = t.object(video).await;
         let _ = ask(object, "poster").await;
@@ -542,7 +542,7 @@ async fn scenario() {
     // 12. poster_of_a_short_mp4: only with a real ffmpeg
     match std::env::var("FERRUM_TEST_FFMPEG") {
         Ok(path) if !path.is_empty() => {
-            ferrum_kernel::env::set(vec![("FERRUM_DRIVE_FFMPEG".to_string(), Some(path))]);
+            ferrum_kernel::env::set([("FERRUM_DRIVE_FFMPEG".to_string(), Some(path))].into_iter().collect());
             // The clip comes from the file named by FERRUM_TEST_VIDEO (a few seconds of an mp4).
             let clip = std::fs::read(std::env::var("FERRUM_TEST_VIDEO").expect("FERRUM_TEST_VIDEO names a short mp4")).unwrap();
             let video = t.upload(&alice, "real.mp4", &clip).await;
@@ -555,7 +555,7 @@ async fn scenario() {
     }
     // 13. ocr_5xx_retries_4xx_fails_and_a_sandbox_never_calls
     {
-        ferrum_kernel::env::set(vec![("FERRUM_DRIVE_OCR_URL".to_string(), Some(ocr.clone()))]);
+        ferrum_kernel::env::set([("FERRUM_DRIVE_OCR_URL".to_string(), Some(ocr.clone()))].into_iter().collect());
         let scan = t.upload(&alice, "scan2.pdf", &pdf(None)).await;
         let object = t.object(scan).await;
         ocr_status.store(503, Ordering::SeqCst);
@@ -601,7 +601,7 @@ async fn scenario() {
     }
     // 14. scanned_pdf_goes_to_ocr_and_its_words_are_searchable
     {
-        ferrum_kernel::env::set(vec![("FERRUM_DRIVE_OCR_URL".to_string(), Some(ocr.clone()))]);
+        ferrum_kernel::env::set([("FERRUM_DRIVE_OCR_URL".to_string(), Some(ocr.clone()))].into_iter().collect());
         ocr_status.store(200, Ordering::SeqCst);
         let scan = t.upload(&alice, "scan3.pdf", &pdf(None)).await;
         drain(&k).await;

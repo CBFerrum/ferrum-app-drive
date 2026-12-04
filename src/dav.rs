@@ -195,7 +195,7 @@ impl DriveFs {
     /// Runs one of Drive's own operations (`rename`, `move`, `copy`, `trash`) as the person: what an action does.
     async fn run(&self, action: &str, params: serde_json::Value) -> FsResult<()> {
         let space = tree::ensure_space(&self.k, &self.ctx).await.map_err(fs_err)?;
-        let mut tx = self.k.db.tenant_tx(self.ctx.tenant).await.map_err(|e| fs_err(e.into()))?;
+        let mut tx = self.k.db.tenant_tx(self.ctx.tenant).await.map_err(fs_err)?;
         ops::run(&self.k, &self.ctx, &mut tx, &space, action, &params).await.map_err(fs_err)?;
         tx.commit().await.map_err(|e| fs_err(e.into()))
     }
@@ -518,7 +518,7 @@ impl DavFile for Writing {
         Box::pin(async move {
             let (k, ctx) = (&self.fs.k, &self.fs.ctx);
             let c = Content::new(&self.name, &self.data);
-            let mut tx = k.db.tenant_tx(ctx.tenant).await.map_err(|e| fs_err(e.into()))?;
+            let mut tx = k.db.tenant_tx(ctx.tenant).await.map_err(fs_err)?;
             let g = Grants::load(&mut tx, ctx).await.map_err(fs_err)?;
             let done = match (self.file, self.parent) {
                 (Some(file), _) => {
