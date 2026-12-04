@@ -1325,7 +1325,9 @@ async fn scenario() {
             "one transfer logged"
         );
         // transfer_refused_in_team_folders_and_while_being_edited; to someone who is not in the workspace
-        let team = uid(&t.ok(&erin, "create_team_folder", json!({"name": "Hold Team", "members": [{"member": "alice@acme.test", "role": "Manager"}]})).await);
+        let team = uid(
+            &t.ok(&erin, "create_team_folder", json!({"name": "Hold Team", "members": [{"member": "alice@acme.test", "role": "Manager"}]})).await["folder"],
+        );
         let teamfile = uid(&t.upload(&alice, team, "team.txt", b"team").await);
         let e = t.no(&alice, "transfer_ownership", json!({"item": teamfile, "to": "bob@acme.test"})).await;
         assert!(e.to_string().contains("belong to the team"), "{e}");

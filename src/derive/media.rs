@@ -133,6 +133,7 @@ fn common(format: &str, input: &Path) -> Vec<String> {
 /// A poster (one frame at a tenth of the way in, at most 30 seconds in, drawn at 1600) or subtitles (a text track as
 /// WebVTT, or an SRT file as WebVTT), as bytes.
 pub(crate) async fn make(k: &Kernel, ctx: &Ctx, source: Uuid, kind: super::Kind, spec: &Value, src: &Source) -> Result<Output, Stop> {
+    sandboxed(k)?;
     let _one = one_at_a_time().acquire().await.map_err(Error::internal)?;
     let dir = Scratch::new().map_err(Error::internal)?;
     let ffmpeg = ffmpeg().ok_or_else(|| Stop::Skipped("video processing is not set up".into()))?;
@@ -163,6 +164,15 @@ pub(crate) async fn make(k: &Kernel, ctx: &Ctx, source: Uuid, kind: super::Kind,
     Ok(poster)
 }
 
+/// Nothing reads a video outside the operator's sandbox: without one, the result is skipped with the platform's words
+/// (asked first: it is what the operator must set up for every file helper, ffmpeg or not).
+fn sandboxed(k: &Kernel) -> Result<(), Stop> {
+    if k.settings.helper_sandbox.as_ref().is_none_or(|w| w.is_empty()) {
+        return Err(Stop::Skipped(ferrum_kernel::helper::NOT_CONFIGURED.into()));
+    }
+    Ok(())
+}
+
 /// One place the platform's `keep_file_from` is called: what is kept from a source inherits the source's scan state (the
 /// platform reads it from the source's id and refuses an infected source; derived bytes are not scanned again).
 async fn keep(k: &Kernel, ctx: &Ctx, source: Uuid, src: &Source, name: &str, content_type: &str, path: &Path) -> Result<Uuid, Stop> {
@@ -173,12 +183,10 @@ async fn keep(k: &Kernel, ctx: &Ctx, source: Uuid, src: &Source, name: &str, con
 
 /// A web copy: H.264 and AAC in an MP4 of at most 1280 pixels, ready to start playing at once, kept from its file.
 pub(crate) async fn web_video(k: &Kernel, ctx: &Ctx, source: Uuid, src: &Source) -> Result<(Uuid, Value), Stop> {
+    sandboxed(k)?;
     let _one = one_at_a_time().acquire().await.map_err(Error::internal)?;
     let dir = Scratch::new().map_err(Error::internal)?;
     let ffmpeg = ffmpeg().ok_or_else(|| Stop::Skipped("video processing is not set up".into()))?;
-    if k.settings.helper_sandbox.as_ref().is_none_or(|w| w.is_empty()) {
-        return Err(Stop::Skipped(ferrum_kernel::helper::NOT_CONFIGURED.into()));
-    }
     let encoder = encoder(k, &ffmpeg, &dir.0).await.ok_or_else(|| Stop::Skipped("this ffmpeg has no H.264 encoder".into()))?;
     let (input, format, duration, width, height) = prepare(k, ctx, source, src, &dir, true).await?;
     let out = dir.0.join("out.mp4");
