@@ -44,7 +44,7 @@ dav-server = { version = "0.12", default-features = false }
 http = "1"
 bytes = "1"
 futures-util = "0.3"
-xmltree = "0.11"
+xmltree = "0.12"
 
 [[test]]
 name = "derive_it"
