@@ -14,7 +14,7 @@
 ![Rust](https://img.shields.io/badge/Rust-server-b7410e?style=flat-square&logo=rust)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-data-336791?style=flat-square&logo=postgresql&logoColor=white)
 ![React](https://img.shields.io/badge/React%20%2B%20TypeScript-interface-0ea5e9?style=flat-square&logo=react&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-38%20Rust%20%C2%B7%20136%20interface-16a34a?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-49%20Rust%20%C2%B7%20143%20interface-16a34a?style=flat-square)
 
 ### Your team's files, versions, sharing and Office documents in one self-hosted drive.
 
@@ -40,11 +40,11 @@ Ferrum Drive is for teams that use Google Drive, OneDrive or Dropbox and want th
 |---|---|
 | 📦 **Version** | 0.27.0 |
 | 🖥️ **Kind** | Its own interface: four launcher apps, Drive at `/drive/`, Sheets at `/sheets/`, Slides at `/slides/` and PDF at `/pdf/` |
-| ➕ **What it adds** | 12 entities (with team members) in one package, 2 roles, 5 reports, 4 launcher apps, 3 intents, a contextual side panel, bar search, a public link page and an add-on for browser editors |
+| ➕ **What it adds** | 15 entities (with team members) in one package, 2 roles, 5 reports, 4 launcher apps, 3 intents, a contextual side panel, bar search, a public link page, a WebDAV mount and an add-on for browser editors |
 | 🧱 **Depends on** | The platform's `core` package. Nothing else is required |
-| 🤝 **Works with** | Docs (live documents, in the same Workspace family), Mail (attach from Drive, save attachments to Drive, share notices) and any app that picks, previews or shares files |
+| 🤝 **Works with** | Docs (live documents, in the same Workspace family), Mail (attach from Drive, save attachments to Drive, share notices), the platform's malware scanner, and any app that picks, previews, shares or asks for results from files |
 | 🌍 **Languages** | English, Arabic, Hindi |
-| 🧪 **Tests** | 38 Rust test functions and 136 interface tests, counted from the source |
+| 🧪 **Tests** | 49 Rust test functions and 143 interface tests, counted from the source |
 | 📄 **Licence** | AGPL-3.0-only |
 
 ## 📸 Screenshots
@@ -181,20 +181,32 @@ Ferrum Drive is for teams that use Google Drive, OneDrive or Dropbox and want th
 ### 👁️ Previews that cannot change a file
 
 - **In place.** Opening a file shows it inside Drive, with the arrow keys moving through the folder and Escape closing: pictures (fit, zoom, rotate), video and audio (ranged requests, so they seek), PDF drawn in the page with page numbers, zoom, selectable text and a search that marks the matched word, text, Markdown, CSV as a table, JSON and code.
-- **Office files** open read-only in the online editor. Without an editor, the page says what the administrator has to turn on, with Download.
+- **Office files** open read-only in the online editor, or as the PDF Drive made of them. Without an editor, the page says what the administrator has to turn on, with Download.
 - **A preview can never write.** A preview's editor session gets a token that cannot write, whoever is looking, so saves and locks are refused for it. "Edit online" starts a real session.
-- **Details.** Owner, size, type, dates, where it is, who has access and its comments, in a panel that also opens beside other apps' screens.
+- **Details.** Owner, size, type, dates, where it is, who has access, whether it is held or kept by a policy, whether it was scanned and whether its words are searchable, and its comments, in a panel that also opens beside other apps' screens.
+- **Files the scanner held back.** When the platform's malware scanner marks a version harmful, Drive shows a banner and nothing of it: no preview, thumbnail, picture, words, search snippet or download, for the owner or a reader, and a result another app asks for says the file is held back. An administrator can release it or delete it. The scanner is the platform's; Drive reads its word.
+- **Office files open on first view.** An Office file's preview (its PDF) is made the first time it is opened, when a converter is set up.
 
 ### 🕒 Versions and locks
 
 - **Upload a new version** of a file, name a version and keep it, restore or download any version. A document edited live has its version restored in place (everyone who has it open sees it come back at once, and the text as it was is kept as a version) or as a copy beside it. Drive says how many versions it keeps (set by the administrator). A kept version is never pruned and does not count against the limit (at most 25 kept per file).
 - **A name clash asks once:** keep both, replace as a new version, or skip, for one file or for all.
 - **Restore.** Restoring an old version adds it again as the newest. For a live document it makes a copy beside it, called "Name (version N)".
-- **What Drive makes of files.** Words of PDFs, Office files and text (found by search), thumbnails, previews, PDFs of Office files, pictures in sizes and presets with a focal point, video posters, web copies and subtitles (an ffmpeg the operator provides), the words of scanned PDFs (a Tika-compatible service the operator provides); all made by jobs in confined helpers, once per version, and asked for by other apps through File Result Requests. Audio, archives and plain text keep an icon.
-- **WebDAV.** (The litmus suite, `litmus http://<host>/api/dav/drive/ <email> <app-password>`, is a manual check.) Mount Drive at `https://<host>/api/dav/drive/` with an app password (Windows over https, macOS Finder, Linux, rclone, Mountain Duck). Not the Nextcloud or ownCloud desktop clients, nor Google's or Microsoft's own sync clients.
-- **Legal holds, retention and ownership.** An item under a legal hold (or holding one) is never deleted for good and keeps every version; a Retention Policy keeps files for a minimum number of days and can send untouched files to the trash; `transfer_ownership` gives an item to another person, counted in their quota, the giver keeping the access asked for.
+- **What Drive makes of files.** Words of PDFs, Office files and text (found by search), thumbnails, previews, PDFs of Office files, pictures in sizes and presets with a focal point, video posters, web copies and subtitles (an ffmpeg the operator provides), the words of scanned PDFs (a Tika-compatible service the operator provides); all made by jobs in confined helpers, once per version, and asked for by other apps through File Result Requests. Audio and archives keep an icon. Without the platform's confined helpers nothing is parsed, and each result says so.
+- **WebDAV.** Mount Drive at `https://<host>/api/dav/drive/` with your email and an app password of scope `dav`, as three folders: My Drive, Team folders and Shared with me. A write there is Drive's own operation (names, quota, locks and activity), a delete goes to the trash, and a lock is shared with the online editors'. "Connect a drive" in the rail says how for Windows (over https), macOS Finder, Linux and rclone. A listing stops at 10,000 entries. Not the Nextcloud or ownCloud desktop clients, nor Google's or Microsoft's own sync clients. It has not been run against real clients; the WebDAV litmus suite is a manual check (see the roadmap).
+- **Legal holds.** An administrator places the platform's legal hold on a file or folder. Under a hold (itself, a folder around it or anything inside a held folder) an item is never deleted for good and keeps every version; Delete forever refuses it, Empty trash leaves it and says how many stayed, and the purge of old trash skips it. Trash, rename, move and new versions go on.
+- **Retention policies.** A Retention Policy (Drive Administrator) names a folder or every space, a minimum number of days a file is kept after it was created (nothing deleted for good, no version pruned, until then; the longest policy wins) and/or a number of days after which untouched files go to the trash (the shortest wins; held, checked-out and open files are left alone). The details say whether an item is held and until when a policy keeps it.
+- **Transfer ownership.** The owner or a Drive administrator gives an item and everything in it to another person of the workspace, from the item's menu. It moves to the top of their space, counts in their quota, and the giver keeps the access asked for (Edit by default, or Comment, View, None). Items in team folders, top folders, items open for editing and items in the trash are refused; a repeat answers the item unchanged.
 - **One editor at a time.** One editor lock per file, shared by the online editor and browser editors, records who holds it. Others open the file read-only and are told who is editing, and uploads and restores are refused until the session closes.
 - **Check out and check in** are available as actions to people and AI agents; the screens show a Checked out badge.
+
+### 🖼️ Words, thumbnails and pictures
+
+- **Made once per version.** Every stored version of a PDF, Office, OpenDocument, picture or text file gets its words and, for pictures, PDFs, Office files and videos, a thumbnail, made by a job in the platform's confined helper and never inside a request. Search finds files by what they say, for whoever may see them, and the grid shows the server's thumbnails.
+- **File Result Requests.** People, other apps and agents ask Drive for a result: text, thumbnail, preview, the PDF of an Office file, a picture in a size or a named preset, a video's poster, a web copy of a video, subtitles, or the words of a scanned PDF. A request is made once per version, kind and size, ends Queued, Running, Done, Failed or Skipped, and tells others by the event `drive.derivative_ready`. The action `result` reads what was made (words up to 200,000 characters) and a Drive administrator can make it again.
+- **Image Presets.** A named size, fit (contain, cover or exact), format (JPEG, PNG or WebP), quality and optional crop, from 64 to 3,840 pixels, asked for by its name. A preset's picture is kept, not discarded like an on-request size.
+- **Pictures by address.** `files/{id}/thumbnail`, `files/{id}/preview` and `files/{id}/image/{spec}` serve what was made, for whoever may view the file. **Set focal point** in a picture's menu picks the spot that covers centre on.
+- **Video and scans.** Posters, web copies and subtitles run an ffmpeg the operator names, inside the helpers' sandbox. The words of a scanned PDF (fewer than 32 letters a page) come from a Tika-compatible text recognition service the operator names. Neither is on unless the operator sets it.
 
 ### 🔗 Sharing and links
 
@@ -256,8 +268,9 @@ Ferrum Drive is for teams that use Google Drive, OneDrive or Dropbox and want th
 
 - **Intents.** `pick file` answers `{files: [{id, name, size, url}]}`, `preview file` and `share file` take `{id}`, and a contextual **Comments and history** side panel shows a file's details.
 - **Open from anywhere.** `/open/DriveFile/{id}` and `/open/DriveFolder/{id}` open an item.
-- **Actions** on your Drive Space for people and agents, over the REST API or MCP: list, search, recent, starred, shared with me, trash, usage, item info, versions, download, shares, links, activity, comments, upload, upload a version, add a file uploaded in parts, create a folder, team folders and members, rename, move, copy, trash, restore, delete forever, empty trash, check out and in, restore or keep a version, share, unshare, create and revoke links, star, comment, request access, create, read and append to documents, and templates.
-- **What other apps may know of a file.** `drive.drive_file.facts` (hidden, read-only) answers a file's type, size, digest and version, whether it is in the trash, and the stored file holding its current version or one named version. The events `drive.file_changed` (a new version, however it was made) and `drive.files_removed` (deleted for good) carry ids and facts, never a name or a person. An app declares them in its `uses`; among people only Drive Administrators and administrators run `facts`.
+- **Actions** on your Drive Space for people and agents, over the REST API or MCP: list, search, recent, starred, shared with me, trash, usage, item info, versions, download, shares, links, activity, comments, upload, upload a version, add a file uploaded in parts, create a folder, team folders and members, rename, move, copy, trash, restore, delete forever, empty trash, check out and in, restore or keep a version, share, unshare, create and revoke links, star, comment, request access, create, read and append to documents, templates, transfer ownership, set a focal point, ask for and read a file result, and put a live document's version back.
+- **What other apps may know of a file.** `drive.drive_file.facts` (hidden, read-only) answers a file's type, size, digest and version, whether it is in the trash, and the stored file holding its current version or one named version. The events `drive.file_changed` (a new version, however it was made), `drive.files_removed` (deleted for good) and `drive.derivative_ready` (a requested result is done) carry ids and facts, never a name or a person. An app declares them in its `uses`; among people only Drive Administrators and administrators run `facts`.
+- **What an agent may do.** Every entity and action declares what an agent's call of it is (money, decisions, what it destroys), so an agent can tell a read from a change.
 - **The assistant** knows what Drive's records mean and suggests questions such as "Which files are shared outside with a link?" and "What takes the most space?".
 
 ## 🧭 How it works
@@ -289,7 +302,7 @@ flowchart LR
     subgraph Server["Ferrum server"]
         API["REST, MCP, live"]
         K["Kernel - permissions, RLS, audit"]
-        APP["Drive - 12 entities, 2 roles"]
+        APP["Drive - 15 entities, 2 roles"]
     end
     DB[("PostgreSQL")]
     FS[("File storage")]
@@ -319,18 +332,21 @@ Drive is ordinary Ferrum metadata and Rust, so its records get the platform's pe
 | Drive Template | A template for new Office files | title, file kind, category, description |
 | Drive Settings | The workspace's rules | upload limit, quotas, trash days, versions, link policy |
 | Drive Team Member | A member of a team folder | member, role |
+| Retention Policy | How long files in a folder (or everywhere) are kept, and when untouched files go to the trash | name, folder, minimum days, trash after days, reason, active |
+| Image Preset | A named picture size, shape and format | name, width, height, fit, format, quality, crop |
+| File Result Request | A request for something made from a file version | source, kind, size or preset, state, requested by, result |
 
 ### 👥 Roles
 
 | Role | What it can do |
 |---|---|
 | **Drive User** | Reads and creates their own Drive Space, reads Drive Settings; everything else through actions on their space, checked against sharing |
-| **Drive Administrator** | Manages Drive settings and quotas, creates team folders, saves templates, reads and exports every folder, file, version, share, link, activity and comment, runs the reports, and has Manage on every item |
+| **Drive Administrator** | Manages Drive settings and quotas, creates team folders, saves templates, retention policies and image presets, makes file results again, reads and exports every folder, file, version, share, link, activity and comment, runs the reports, and has Manage on every item |
 
 ### 📊 Reports and jobs
 
 - **Reports:** Drive Storage By User, Drive Storage By Team, Drive Storage By Type, Drive Largest Files, Drive Shared Externally.
-- **Upkeep, every minute:** delete trash older than the workspace's days (50 per run), remove expired shares.
+- **Upkeep, every minute:** delete trash older than the workspace's days (50 per run, skipping held and kept items), remove expired shares, apply retention policies that trash untouched files, and make the file results that are waiting.
 
 ## 🔌 Integrations
 
@@ -343,10 +359,14 @@ Drive is ordinary Ferrum metadata and Rust, so its records get the platform's pe
 | Collabora Online or ONLYOFFICE Docs | Online editing of Word, Excel and PowerPoint files over WOPI | `FERRUM_OFFICE_URL`, `FERRUM_OFFICE_WOPI_URL`, optionally `FERRUM_OFFICE_IPS` to limit callers |
 | Browser editors add-on | GridCraft, WordCraft and PdfCraft in the browser | `FERRUM_EDITORS_URL` and the add-on installed |
 | Platform exporters | Word, PDF, HTML, text and Markdown of live documents | The platform's document renderer for PDF |
+| Platform malware scanner | A version it marks harmful is held back from every reader and from every result | The platform's scanner configured |
+| ffmpeg | Video posters, web copies and subtitles | `FERRUM_DRIVE_FFMPEG`; runs in the helpers' sandbox |
+| Text recognition service (Tika-compatible) | Words of scanned PDFs | `FERRUM_DRIVE_OCR_URL` |
+| WebDAV clients | Mount Drive as a drive | An app password of scope `dav` |
 | Platform uploads in parts | Large files past the single-request limit | Included |
 | Webhooks and automations | Outbox events of its records | Platform webhooks |
 
-**What the tests exercise.** The tests run Drive's online-editing (WOPI) endpoints and the link, token and version rules against PostgreSQL by calling the endpoints as an editor server would. No Collabora Online, ONLYOFFICE Docs or browser-editors server runs in them, so opening a file in a real editor is not covered by a routine check.
+**What the tests exercise.** The tests run Drive's online-editing (WOPI) endpoints, the link, token and version rules, the file results, WebDAV and the hold and retention rules against PostgreSQL, calling the endpoints as an editor server would. They use stand-ins for the outside programs, so these have only run against stand-ins: a real ffmpeg, a real text recognition service, a real malware scanner, a real Office converter, WebDAV against real clients, and a real Collabora Online, ONLYOFFICE Docs or browser-editors server.
 
 ## 📊 How it compares
 
@@ -366,30 +386,33 @@ Drive is compared with Google Drive, OneDrive (with SharePoint), Dropbox and Nex
 | Trash, restore and auto-purge | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Quotas per person and team | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Search by name with type, owner and date filters | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Search inside Office and PDF files | ❌ | ✅ | ✅ | ✅ | 🟡 |
+| Search inside Office and PDF files | ✅ ⁵ | ✅ | ✅ | ✅ | 🟡 |
 | Previews of pictures, video, audio, PDF, text and code | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Server-made thumbnails for every file | ❌ ¹ | ✅ | ✅ | ✅ | ✅ |
+| Server-made thumbnails for every file | 🟡 ¹ | ✅ | ✅ | ✅ | ✅ |
 | Edit Office files together in the browser | 🟡 ² | ✅ | ✅ | 🟡 | ✅ |
 | Own live document editor | ✅ ³ | ✅ | ✅ | ✅ | ✅ |
 | Download a folder as a zip | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Desktop sync client | ❌ | ✅ | ✅ | ✅ | ✅ |
-| WebDAV mount | ❌ | ❌ | 🟡 | ❌ | ✅ |
+| WebDAV mount | 🟡 ⁶ | ❌ | 🟡 | ❌ | ✅ |
 | Native mobile apps and offline files | ❌ | ✅ | ✅ | ✅ | ✅ |
-| Transfer ownership of a file | ❌ ⁴ | ✅ | ✅ | ✅ | ✅ |
+| Transfer ownership of a file | ✅ ⁴ | ✅ | ✅ | ✅ | ✅ |
 | Activity log per item | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Admin reports: storage, largest files, shared outside | ✅ | ✅ | ✅ | ✅ | 🟡 |
-| Virus scanning of uploads | ❌ | ✅ | ✅ | ✅ | 🟡 |
-| Retention policy and legal hold | ❌ | ✅ | ✅ | ✅ | 🟡 |
+| Virus scanning of uploads | 🟡 ⁷ | ✅ | ✅ | ✅ | 🟡 |
+| Retention policy and legal hold | ✅ | ✅ | ✅ | ✅ | 🟡 |
 | What happens to files and links when a person leaves | ✅ | ✅ | ✅ | ✅ | 🟡 |
 | AI agents can use it over MCP | ✅ | 🟡 | 🟡 | 🟡 | 🟡 |
 | Self-hosted | ✅ | ❌ | ❌ | ❌ | ✅ |
 | Open source | ✅ | ❌ | ❌ | ❌ | ✅ |
 | No per-user licence fee | ✅ | ❌ | ❌ | ❌ | ✅ |
 
-¹ Pictures up to 1 MB show themselves in the grid; larger pictures and PDFs show a type icon.
+¹ Thumbnails of pictures, PDFs, Office files and videos are made by a job in the platform's helper, and a picture too large for it keeps an icon. Video and Office thumbnails need an ffmpeg and an Office converter that have only run as stand-ins; audio and archives keep an icon.
 ² Needs an office editor server (Collabora Online or ONLYOFFICE Docs) that your operator runs. The platform ships Collabora on by default in its standard deployments. Save As and Save a copy write a new file in the same folder; that was tested against a stand-in editor server, not a real one.
 ³ Live documents are edited in Ferrum Docs.
-⁴ When someone leaves, their files move to a successor; handing a file to someone else while the owner stays is not built.
+⁴ Not for items in team folders, top folders, open for editing or in the trash. When someone leaves, their files also move to a successor.
+⁵ By the words of PDF, Office, OpenDocument and text files made by Drive's jobs; scanned PDFs need the operator's text recognition service.
+⁶ My Drive, Team folders and Shared with me, with an app password. Not yet run against real clients.
+⁷ Drive honours the platform's scanner: a harmful version is held back from every reader and result. Drive does not scan by itself, and no real scanner has been run with it yet.
 
 ### 📊 Sheets, Slides and PDF
 
@@ -407,7 +430,7 @@ What you can do in a spreadsheet or a deck is decided by the office editor your 
 | Speaker notes and presenting | 🟡 ² | ✅ | ✅ | ✅ |
 | Live business data in a sheet or slide | ❌ | 🟡 | 🟡 | ❌ |
 | Macros and scripts | ❌ | ✅ | ✅ | ✅ |
-| Thumbnails of decks and sheets in the file list | ❌ | ✅ | ✅ | 🟡 |
+| Thumbnails of decks and sheets in the file list | 🟡 ¹ | ✅ | ✅ | 🟡 |
 | View and search a PDF in the page | ✅ | ✅ | ✅ | ✅ |
 | Annotate, fill and sign PDFs in the browser | 🟡 ³ | ❌ | 🟡 | 🟡 |
 | OCR of scanned PDFs | ❌ | ✅ | 🟡 | 🟡 |
@@ -423,15 +446,16 @@ What you can do in a spreadsheet or a deck is decided by the office editor your 
 - 🔗 Links that belong to the workspace and pass on, stay or stop when someone leaves, with an access-review report. Requests for access go to the owner or a team folder's managers without saying whether an item exists.
 - 🤖 Every operation is an action that AI agents can run under a person's own permissions.
 - 🧪 Previews that can never change a file, and uploads that survive dropped connections.
+- 🛡️ Legal holds, retention policies and a held-back state for harmful files, on every path including WebDAV.
+- 🖼️ Words, thumbnails and pictures by address that other apps and agents can ask for.
 - 🧩 One file store that Docs uses for its documents and Mail uses for attachments, with intents any app can use.
 - 🏠 Open source, self-hosted, no per-seat licence.
 
 ### 🚧 Where the leaders are still ahead
 
-- 💻 Desktop sync, WebDAV, offline files and native mobile apps.
-- 🔎 Search inside Office and PDF files, and thumbnails made by the server.
-- 🛡️ Virus scanning, retention policies and legal holds.
-- 🔁 Handing ownership of a single file to someone else.
+- 💻 Desktop sync clients, offline files and native mobile apps, and a WebDAV mount proven with real clients.
+- 🔎 Scanned PDFs and video thumbnails that have run only against stand-ins, not real services.
+- 🛡️ A scanner of Drive's own: it holds back what the platform's scanner marks.
 - 📈 Macros, scripts and live business data in sheets and decks.
 
 > [!NOTE]
@@ -466,19 +490,16 @@ What you can do in a spreadsheet or a deck is decided by the office editor your 
 
 ### 🔜 Next up
 
-**Files**
-- [ ] Search inside Office and PDF files.
-- [ ] Thumbnails made by the server for large pictures, PDFs and Office files.
-- [ ] Download an Office file as a PDF.
-- [ ] Transfer ownership of a file or folder.
+**Proof with real software** (the code is built; each has only run against stand-ins)
+- [ ] Run a real ffmpeg for posters, web copies and subtitles.
+- [ ] Run a real text recognition service for scanned PDFs.
+- [ ] Run a real malware scanner with held-back files.
+- [ ] Run a real Office converter for previews and thumbnails of Office files.
+- [ ] Run WebDAV against real clients and the litmus suite.
+- [ ] Run Save As against a real online editor server.
 
 **Sync**
-- [ ] A WebDAV mount using app passwords.
 - [ ] A desktop sync folder and offline use.
-
-**Safety**
-- [ ] Virus scanning of uploads.
-- [ ] Retention policies and legal hold.
 
 **Editors**
 - [ ] A setting for which editor opens each file type by default.
@@ -493,6 +514,7 @@ What you can do in a spreadsheet or a deck is decided by the office editor your 
 - [ ] An external-sharing report per person.
 - [ ] A wired-in editor for presentations beyond the office editor, and live business data in sheets and decks.
 - [ ] Native mobile apps.
+- [ ] Nextcloud and ownCloud desktop clients over WebDAV.
 - [ ] A screen-reader audit of the new screens.
 
 ## 🚀 Install
@@ -506,8 +528,10 @@ Drive is a native app compiled into the official Ferrum server image. A workspac
 3. Create **team folders** for departments and set their quotas.
 4. For Word, Excel and PowerPoint in the browser, run an office editor server (Collabora Online, or ONLYOFFICE Docs in WOPI mode) and set `FERRUM_OFFICE_URL` and `FERRUM_OFFICE_WOPI_URL` (and `FERRUM_OFFICE_IPS` to accept calls from only those addresses). The platform's standard deployments include one.
 5. For GridCraft, WordCraft and PdfCraft, run the editor server, set `FERRUM_EDITORS_URL` and install the **Browser editors** add-on (`drive-editors`) from this repository's `addons/editors`.
-6. To raise the single-request upload limit above 32 MB, set `FERRUM_DRIVE_MAX_FILE_MB` (up to 1 GiB). Larger files upload in parts.
-7. Drive needs the platform's vault open (it is, wherever the database address has a password, or a key file or a key-management service is given): it signs link grants and editor tokens with keys from it, and refuses to sign or check them while it is closed. The settings above are Drive's operator settings, kept as `drive.office_url`, `drive.office_wopi_url`, `drive.office_ips`, `drive.editors_url`, `drive.max_file_mb` and `drive.max_zip_mb`: set them with `ferrum task settings set`, a settings document or the Operations screen, and every replica takes a change within seconds. The variable, when it is set, still wins.
+6. For video posters, web copies and subtitles, set `FERRUM_DRIVE_FFMPEG` to an ffmpeg (with ffprobe beside it) the file helpers' sandbox may read. For the words of scanned PDFs, set `FERRUM_DRIVE_OCR_URL` to a Tika-compatible service. Words, thumbnails and previews of other files need the platform's sandbox for helpers, and a malware scanner needs the platform's scanner.
+7. To mount Drive as a drive, people make an app password under their settings and use the address in "Connect a drive".
+8. To raise the single-request upload limit above 32 MB, set `FERRUM_DRIVE_MAX_FILE_MB` (up to 1 GiB). Larger files upload in parts.
+9. Drive needs the platform's vault open (it is, wherever the database address has a password, or a key file or a key-management service is given): it signs link grants and editor tokens with keys from it, and refuses to sign or check them while it is closed. The settings above are Drive's operator settings, kept as `drive.office_url`, `drive.office_wopi_url`, `drive.office_ips`, `drive.editors_url`, `drive.max_file_mb`, `drive.max_zip_mb`, `drive.ffmpeg` and `drive.ocr_url`: set them with `ferrum task settings set`, a settings document or the Operations screen, and every replica takes a change within seconds. The variable, when it is set, still wins.
 
 Everything Drive adds is also available to AI agents over Ferrum's MCP server, within each person's permissions.
 
@@ -562,7 +586,8 @@ app.yaml              the manifest: id, version, launcher apps, intents, search,
 packages/drive/       entities, roles, reports, SQL migrations, README with the full API
 addons/editors/       the Browser editors add-on (GridCraft, WordCraft, PdfCraft)
 src/                  Rust: access rules, files and versions, sharing, links, office (WOPI),
-                      live documents, templates, archives, upkeep jobs
+                      live documents, templates, archives, holds and retention (custody),
+                      WebDAV (dav), file results (derive), upkeep jobs
 ui/src/               React interface: list and grid, previews, share dialog, versions, uploads
 ui/src/locales/       Arabic and Hindi words
 tests/                integration tests against PostgreSQL (the office editor is a stand-in, see Integrations)
