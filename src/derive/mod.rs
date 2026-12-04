@@ -459,6 +459,10 @@ pub(crate) fn extension(content_type: &str) -> &'static str {
 fn missing_component(k: &Kernel, kind: Kind) -> Option<&'static str> {
     match kind {
         Kind::Pdf if !k.pdf_enabled() => Some("the document converter is not set up (FERRUM_PDF_URL)"),
+        // Nothing reads a video outside the operator's sandbox: that is said first, as for every file helper.
+        Kind::Poster | Kind::WebVideo | Kind::Subtitles if k.settings.helper_sandbox.as_ref().is_none_or(|w| w.is_empty()) => {
+            Some(ferrum_kernel::helper::NOT_CONFIGURED)
+        }
         Kind::Poster | Kind::WebVideo | Kind::Subtitles if media::ffmpeg().is_none() => Some("video processing is not set up"),
         Kind::Ocr if ocr::url().is_none() => Some("text recognition is not set up"),
         _ => None,

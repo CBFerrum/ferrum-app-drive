@@ -1376,7 +1376,7 @@ async fn scenario() {
             async move { while k.run_jobs_once(8).await.unwrap() > 0 {} }
         };
         let rows = "select count(*) from drive_derivative where tenant_id = $1 and source = $2 and kind = 'text'";
-        let words = uid(&t.ok(&alice, "upload", json!({"name": "zebra-plan.txt", "text": "the quarterly zebra budget is approved"})).await);
+        let words = uid(&t.ok(&alice, "upload", json!({"name": "plan-words.txt", "text": "the quarterly zebra budget is approved"})).await);
         let words_object = object_of(words).await;
         assert_eq!(t.scalar(rows, Some(words_object)).await, 1, "a stored version asks for its text in the same transaction");
         assert_eq!(
