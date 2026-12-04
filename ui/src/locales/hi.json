@@ -601,7 +601,6 @@
   "{name} is editing this file in a browser editor.": "{name} इस फ़ाइल को ब्राउज़र एडिटर में संपादित कर रहे हैं।",
   "{name} is editing this file in the online editor.": "{name} इस फ़ाइल को ऑनलाइन एडिटर में संपादित कर रहे हैं।",
   "{name} is larger than {max_mb} MB, the most {title} opens.": "{name} {max_mb} MB से बड़ा है, जो {title} खोल सकता है उसकी अधिकतम सीमा।",
-  "{name} is now {to}'s": "{name} अब {to} का है",
   "{name} now belongs to {to}": "{name} अब {to} का है",
   "{name} sent": "{name} भेजा गया",
   "{name}, read only": "{name}, केवल पढ़ने के लिए",

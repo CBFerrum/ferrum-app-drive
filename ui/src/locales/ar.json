@@ -601,7 +601,6 @@
   "{name} is editing this file in a browser editor.": "يحرر {name} هذا الملف في محرر المتصفح.",
   "{name} is editing this file in the online editor.": "يحرر {name} هذا الملف في المحرر عبر الإنترنت.",
   "{name} is larger than {max_mb} MB, the most {title} opens.": "{name} أكبر من {max_mb} ميغابايت، وهو أقصى ما يفتحه {title}.",
-  "{name} is now {to}'s": "أصبح {name} ملكًا لـ {to}",
   "{name} now belongs to {to}": "أصبح {name} ملكًا لـ {to}",
   "{name} sent": "تم إرسال {name}",
   "{name}, read only": "{name}، للقراءة فقط",
