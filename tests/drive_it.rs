@@ -1618,7 +1618,8 @@ async fn scenario() {
         t.exec("delete from drive_wopi_lock where tenant_id = $1 and file = $2", a).await;
         // lock_on_unmapped_name_creates_an_empty_file
         let made = dav(&bob, "LOCK", "/dav/My Drive/new-from-lock.docx", &[], lock_body).await.expect("a lock on a free name");
-        assert_eq!(made.status, 200, "{}", body(&made));
+        // RFC 4918 9.10.4: a lock on an unmapped address creates the resource and answers 201 Created.
+        assert_eq!(made.status, 201, "{}", body(&made));
         let fresh = file_id("new-from-lock.docx", "bob@acme.test").await;
         assert_eq!(t.scalar("select size::bigint from e_drive_file where tenant_id = $1 and id = $2", Some(fresh)).await, 0, "an empty file");
         // a_view_only_person_cannot_put

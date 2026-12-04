@@ -654,11 +654,12 @@ async fn pictures(t: &T, k: &Arc<Kernel>, alice: &U, bob: &U, admin: &Ctx) {
     }
     // 16. on_request_variant_is_made_once_and_served
     {
+        // Not the preset's own spec (320 x 192 cover JPEG is "card", made already and kept as the workspace's).
         for _ in 0..2 {
-            assert_eq!(get(alice, format!("/files/{picture}/image/w320-h192-cover-jpeg")).await.expect("variant").status, 200);
+            assert_eq!(get(alice, format!("/files/{picture}/image/w256-h192-cover-jpeg")).await.expect("variant").status, 200);
         }
         let object = t.object(picture).await;
-        assert_eq!(t.count("select count(*) from drive_derivative where tenant_id = $1 and source = $2 and kind = 'image' and on_request and spec->>'width' = '320' and spec->>'format' = 'jpeg'", object).await, 1, "made once");
+        assert_eq!(t.count("select count(*) from drive_derivative where tenant_id = $1 and source = $2 and kind = 'image' and on_request and spec->>'width' = '256' and spec->>'format' = 'jpeg'", object).await, 1, "made once");
     }
     // 17. on_request_specs_off_the_list_are_refused
     {
