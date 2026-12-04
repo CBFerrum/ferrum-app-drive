@@ -349,7 +349,7 @@ async fn scenario() {
     }
     // 2. pdf_words_are_searchable_and_scanned_is_said
     {
-        let file = t.upload(&alice, "harvest.pdf", &pdf(Some("quarterly harvest"))).await;
+        let file = t.upload(&alice, "harvest.pdf", &pdf(Some("the quarterly harvest report for the northern orchards"))).await;
         let scan = t.upload(&alice, "scan.pdf", &pdf(None)).await;
         drain(&k).await;
         let (state, _, facts) = t.derivative(t.object(file).await, "text").await;

@@ -697,6 +697,8 @@ async fn scenario() {
         ("set_team_quota", json!({"folder": secret, "quota_mb": 1})),
         ("rename", json!({"item": salary, "name": "mine.xlsx"})),
         ("set_colour", json!({"folder": secret, "colour": "#ff0000"})),
+        ("set_focal_point", json!({"file": salary, "x": 0.5, "y": 0.5})),
+        ("transfer_ownership", json!({"item": salary, "to": "bob@acme.test"})),
         ("move", json!({"item": salary, "to": bob.root})),
         ("copy", json!({"item": salary, "to": bob.root})),
         ("trash", json!({"item": salary})),
