@@ -191,7 +191,13 @@ impl T {
     }
     async fn site(&self, ctx: &Ctx, method: &str, path: &str) -> ferrum_kernel::Result<SiteResponse> {
         let site = self.k.hooks.site("drive").expect("drive site").clone();
-        site.handle(&self.k, request(self.tenant, ctx, method, path)).await
+        let mut r = site.handle(&self.k, request(self.tenant, ctx, method, path)).await?;
+        // A stored file the answer names becomes its body, as the server streams it.
+        if let Some(i) = r.headers.iter().position(|(k, _)| k == ferrum_kernel::hooks::STREAM_FILE_HEADER) {
+            let id: Uuid = r.headers.remove(i).1.parse().expect("a file id");
+            r.body = self.k.read_file(&Ctx::system(self.tenant, self.k.registry.schema(self.tenant).await?), id).await?.2;
+        }
+        Ok(r)
     }
     async fn act(&self, u: &U, action: &str, params: Value) -> ferrum_kernel::Result<Value> {
         self.k.run_action(&u.ctx, "DriveSpace", u.space, action, params).await
@@ -329,9 +335,12 @@ async fn scenario() {
         drain(&k).await;
         let (state, _, facts) = t.derivative(t.object(file).await, "thumbnail").await;
         assert_eq!(state, "done", "thumbnail_of_a_png");
-        assert_eq!((facts["width"].as_i64(), facts["height"].as_i64()), (Some(320), Some(240)), "thumbnail_of_a_png: {facts}");
+        // The facts describe the source (as the makers on main and a poster's do); the thumbnail itself is 320 x 240.
+        assert_eq!((facts["width"].as_i64(), facts["height"].as_i64()), (Some(640), Some(480)), "thumbnail_of_a_png: {facts}");
         let got = t.site(&alice.ctx, "GET", &format!("/files/{file}/thumbnail")).await.expect("thumbnail_of_a_png");
         assert_eq!(got.status, 200);
+        let thumb = image::load_from_memory(&got.body).expect("a picture");
+        assert_eq!((thumb.width(), thumb.height()), (320, 240), "thumbnail_of_a_png");
         let listed = t.ok(&alice, "list_folder", json!({"folder": alice.root})).await;
         assert!(
             listed["items"].as_array().unwrap().iter().any(|i| i["id"] == json!(file) && i["thumbnail"] == json!(true)),

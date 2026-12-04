@@ -56,7 +56,7 @@ fn covering(f: &str) -> String {
 
 /// SQL: the file `f` is still within a policy's minimum (created less than `keep_days` ago).
 fn kept_file_sql(f: &str) -> String {
-    format!("exists (select 1 from e_drive_retention r where {} and {f}.created_at + make_interval(days => r.keep_days) > now())", covering(f))
+    format!("exists (select 1 from e_drive_retention r where {} and {f}.created_at + make_interval(days => r.keep_days::int) > now())", covering(f))
 }
 
 /// SQL: the item `a` is, or holds a file that is, within a policy's minimum.
@@ -91,10 +91,10 @@ pub async fn barrier(tx: &mut Tx, tenant: Uuid, item: &Item) -> Result<Option<St
         _ => {}
     }
     let until: Option<(DateTime<Utc>, String)> = sqlx::query_as(
-        "select f.created_at + make_interval(days => r.keep_days) as until, r.policy_name from e_drive_file f \
+        "select f.created_at + make_interval(days => r.keep_days::int) as until, r.policy_name from e_drive_file f \
          join e_drive_retention r on r.tenant_id = f.tenant_id and r.is_active and r.keep_days > 0 \
            and (r.folder is null or r.folder::text in (select jsonb_array_elements_text(f.ancestors))) \
-         where f.tenant_id = $1 and (f.id = $2 or f.ancestors ? $3) and f.created_at + make_interval(days => r.keep_days) > now() \
+         where f.tenant_id = $1 and (f.id = $2 or f.ancestors ? $3) and f.created_at + make_interval(days => r.keep_days::int) > now() \
          order by until desc limit 1",
     )
     .bind(tenant)
@@ -116,10 +116,10 @@ pub async fn details(tx: &mut Tx, tenant: Uuid, item: &Item) -> Result<Value> {
     let (here, inside): (bool, bool) =
         sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(tenant).bind(item.id).fetch_optional(&mut **tx).await?.unwrap_or((false, false));
     let kept: Option<(DateTime<Utc>, String)> = sqlx::query_as(
-        "select f.created_at + make_interval(days => r.keep_days) as until, r.policy_name from e_drive_file f \
+        "select f.created_at + make_interval(days => r.keep_days::int) as until, r.policy_name from e_drive_file f \
          join e_drive_retention r on r.tenant_id = f.tenant_id and r.is_active and r.keep_days > 0 \
            and (r.folder is null or r.folder::text in (select jsonb_array_elements_text(f.ancestors))) \
-         where f.tenant_id = $1 and (f.id = $2 or f.ancestors ? $3) and f.created_at + make_interval(days => r.keep_days) > now() \
+         where f.tenant_id = $1 and (f.id = $2 or f.ancestors ? $3) and f.created_at + make_interval(days => r.keep_days::int) > now() \
          order by until desc limit 1",
     )
     .bind(tenant)
@@ -133,7 +133,7 @@ pub async fn details(tx: &mut Tx, tenant: Uuid, item: &Item) -> Result<Value> {
 /// The most days any policy keeps `file`'s versions, 0 for none.
 pub async fn keep_days(tx: &mut Tx, tenant: Uuid, file: &Item) -> Result<i32> {
     Ok(sqlx::query_scalar(
-        "select coalesce(max(r.keep_days), 0) from e_drive_retention r where r.tenant_id = $1 and r.is_active and r.keep_days > 0 \
+        "select coalesce(max(r.keep_days), 0)::int4 from e_drive_retention r where r.tenant_id = $1 and r.is_active and r.keep_days > 0 \
          and (r.folder is null or r.folder::text in (select jsonb_array_elements_text($2::jsonb)))",
     )
     .bind(tenant)
@@ -172,7 +172,7 @@ pub async fn trash_untouched(k: &Kernel, ctx: &Ctx) -> Result<usize> {
         let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "select f.id, (array_agg(r.policy_name order by r.trash_after_days))[1] from e_drive_file f join e_drive_retention r on {} \
              where f.tenant_id = $1 and not f.trashed and r.trash_after_days > 0 and f.locked_by is null \
-               and coalesce(f.modified_at, f.created_at) < now() - make_interval(days => r.trash_after_days) \
+               and coalesce(f.modified_at, f.created_at) < now() - make_interval(days => r.trash_after_days::int) \
                and not ({}) and not exists (select 1 from drive_wopi_lock l where l.tenant_id = f.tenant_id and l.file = f.id and l.expires_at > now()) \
                and not exists (select 1 from e_drive_folder t where t.tenant_id = f.tenant_id and t.trashed and f.ancestors ? t.id::text) \
              group by f.id order by f.id limit 200",
