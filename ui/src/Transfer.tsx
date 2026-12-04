@@ -20,7 +20,7 @@ export function TransferDialog({ item, give, onClose }: { item: Shareable; give:
     setError(null);
     try {
       await give(to.trim(), keep);
-      toast.success(tr("{name} now belongs to {to}", { name: item.name, to: to.trim() }));
+      toast(tr("{name} now belongs to {to}", { name: item.name, to: to.trim() }), "success");
       onClose();
     } catch (e) {
       setError(errorMessage(e));

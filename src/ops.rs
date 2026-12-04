@@ -305,7 +305,10 @@ fn search_branch(qb: &mut QueryBuilder<Postgres>, ctx: &Ctx, g: &Grants, kind: K
         if kind == Kind::File {
             // Files are found by what they say too: documents edited live, and the words made of PDFs and Office files (drive_derivative).
             qb.push(
-                " or exists (select 1 from drive_doc_words w where w.tenant_id = a.tenant_id and w.file = a.id and w.search @@ websearch_to_tsquery('simple', ",
+                " or exists (select 1 from drive_doc_words w where w.tenant_id = a.tenant_id and w.file = a.id and not exists (select 1 \
+                 from e_drive_file_version cv join file_object co on co.tenant_id = cv.tenant_id and co.id::text = cv.stored_file \
+                 where cv.tenant_id = a.tenant_id and cv.id = a.current_version and co.scan_status = 'infected') \
+                 and w.search @@ websearch_to_tsquery('simple', ",
             )
             .push_bind(q.to_string())
             .push("))");
@@ -399,7 +402,10 @@ async fn search(tx: &mut Tx, ctx: &Ctx, g: &Grants, p: &Params<'_>) -> Out {
         let found: HashMap<Uuid, String> = sqlx::query_as::<_, (Uuid, String)>(
             "select file, ts_headline('simple', replace(words, E'\\n', ' · '), websearch_to_tsquery('simple', $3), \
              'MaxFragments=1, MaxWords=20, MinWords=8, ShortWord=2, StartSel=«, StopSel=»') \
-             from drive_doc_words where tenant_id = $1 and file = any($2) and search @@ websearch_to_tsquery('simple', $3)",
+             from drive_doc_words w where w.tenant_id = $1 and w.file = any($2) and w.search @@ websearch_to_tsquery('simple', $3) \
+             and not exists (select 1 from e_drive_file f join e_drive_file_version cv on cv.tenant_id = f.tenant_id and cv.id = f.current_version \
+             join file_object co on co.tenant_id = cv.tenant_id and co.id::text = cv.stored_file \
+             where f.tenant_id = w.tenant_id and f.id = w.file and co.scan_status = 'infected')",
         )
         .bind(ctx.tenant)
         .bind(&ids)

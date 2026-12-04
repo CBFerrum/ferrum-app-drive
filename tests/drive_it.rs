@@ -1465,6 +1465,56 @@ async fn scenario() {
         t.ok(&alice, "trash", json!({"item": words})).await;
         t.ok(&alice, "delete_forever", json!({"item": words})).await;
         assert_eq!(t.scalar("select count(*) from drive_derivative where tenant_id = $1 and source = $2", Some(newer)).await, 0, "gone with its file");
+        {
+            // an_infected_file_gives_nothing_of_itself_to_any_reader: bytes, preview, pictures, thumbnail flag, words and
+            // an app's result are absent for its owner and for whoever it is shared with, and each refusal says why.
+            let sick = uid(&t.ok(&alice, "upload", json!({"name": "okapi-survey.txt", "text": "the okapi survey counts forty animals"})).await);
+            let sick_object = object_of(sick).await;
+            let other_object = object_of(uid(&t.ok(&alice, "upload", json!({"name": "other.txt", "text": "nothing here"})).await)).await;
+            t.exec("update file_object set file_name = 'okapi-thumb-stand-in.txt' where tenant_id = $1 and id = $2", other_object).await;
+            t.ok(&alice, "share", json!({"item": sick, "email": "bob@acme.test", "permission": "View"})).await;
+            drain().await;
+            let asked = uid(&Value::Object(ask(&alice, sick_object, "text").await.expect("a request while clean")));
+            // A thumbnail made while it was clean (its result another clean file).
+            t.exec(
+                "insert into drive_derivative (tenant_id, id, source, kind, spec_digest, tool, state, result_file) \
+                 values ($1, gen_random_uuid(), $2, 'thumbnail', repeat('a', 64), 1, 'done', \
+                 (select id from file_object where tenant_id = $1 and file_name = 'okapi-thumb-stand-in.txt'))",
+                sick_object,
+            )
+            .await;
+            let flagged = |u: &U| {
+                let (t, u) = (&t, u.clone());
+                async move { t.ok(&u, "search", json!({"query": "forty"})).await["items"].as_array().unwrap().iter().find(|i| uid(i) == sick).cloned() }
+            };
+            for u in [&alice, &bob] {
+                let hit = flagged(u).await.unwrap_or_else(|| panic!("{} finds it while clean", u.email));
+                assert_eq!(hit["thumbnail"], json!(true), "{hit}");
+                assert!(t.ok(u, "download", json!({"file": sick})).await.is_object());
+            }
+            assert!(k.run_action(&alice.ctx, "DriveDerivativeRequest", asked, "result", json!({})).await.unwrap()["text"].as_str().unwrap().contains("okapi"));
+            t.exec("update file_object set scan_status = 'infected', scan_finding = 'Eicar-Test-Signature' where tenant_id = $1 and id = $2", sick_object)
+                .await;
+            for u in [&alice, &bob] {
+                let e = t.no(u, "download", json!({"file": sick})).await;
+                assert_eq!(code(&e), "quarantined", "{}: {e:?}", u.email);
+                assert!(e.to_string().contains("Eicar-Test-Signature") && e.to_string().contains("held back"), "the refusal says why: {e}");
+                for route in ["thumbnail", "preview", "image/w256-h256-contain-png"] {
+                    let e = t.site(Some(&u.ctx), "GET", &format!("/files/{sick}/{route}"), &[], &[], vec![]).await.expect_err("nothing made of it is served");
+                    assert_eq!(code(&e), "quarantined", "{} {route}: {e:?}", u.email);
+                }
+                assert!(flagged(u).await.is_none(), "{}: its words find it no more", u.email);
+                let listed = t.ok(u, "search", json!({"query": "okapi-survey"})).await;
+                let by_name = listed["items"].as_array().unwrap().iter().find(|i| uid(i) == sick).expect("still found by its name").clone();
+                assert!(by_name.get("thumbnail").is_none() && by_name.get("snippet").is_none(), "no thumbnail, no words: {by_name}");
+                assert_eq!(t.ok(u, "item_info", json!({"item": sick})).await["scan"], json!("infected"), "the page knows to show the banner");
+            }
+            let result = k.run_action(&alice.ctx, "DriveDerivativeRequest", asked, "result", json!({})).await.expect("result");
+            assert!(result["text"].is_null() && result["file"].is_null(), "an app gets nothing of it: {result}");
+            assert_eq!(result["note"], json!("the file is held back by the malware scanner"));
+            let e = ask(&alice, sick_object, "text").await.expect_err("no new request");
+            assert!(e.to_string().contains("held back by the malware scanner"), "{e}");
+        }
         t.consistent().await;
     }
 

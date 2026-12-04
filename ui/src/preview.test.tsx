@@ -3,7 +3,7 @@
 import { renderToString } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { EVERY_MS, MOST_MS, waitForPreview } from "./previewPoll";
-import { FileBody } from "./Preview";
+import { FileBody, HeldBack, heldBack } from "./Preview";
 import { retention } from "./Versions";
 
 const draw = (name: string, o: { online?: boolean; admin?: boolean } = {}) =>
@@ -64,7 +64,16 @@ describe("an office file's preview, made when first asked for", () => {
     expect(await waitForPreview(async () => ({ ok: false, status: 404, retry: false }), { sleep: async () => {}, now: () => 0 })).toBe("none");
   });
   it("an infected file shows the banner and no download", () => {
-    // The banner and the missing button are decided by the scanner's word in `item_info`: `scan === "infected"`.
+    // The banner and the missing button are decided by the scanner's word in `item_info`: `scan === "infected"`
+    // (the server refuses the bytes, preview, pictures and words to every reader: drive_it, block "infected").
+    expect(heldBack({ scan: "infected" })).toBe(true);
+    for (const scan of ["clean", "unscanned", null, undefined]) expect(heldBack({ scan })).toBe(false);
+    expect(heldBack(undefined)).toBe(false);
+    const banner = renderToString(<HeldBack />);
+    expect(banner).toContain("Held back by the malware scanner");
+    expect(banner).toContain("found to be harmful");
+    expect(banner).not.toContain("Download");
+    // A clean file's body is the file, not the banner.
     const html = renderToString(<FileBody id="f1" item={{ name: "a.png", file_type: "Image" }} online={false} admin={false} down={() => {}} />);
     expect(html).not.toContain("Held back by the malware scanner");
   });

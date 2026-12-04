@@ -186,6 +186,21 @@ impl DocHook for RequestHook {
                 };
                 // What the request itself holds wins: a copy for another record is its own file.
                 let file = id(doc, "result_file").or(file);
+                // A source the scanner has since found harmful gives nothing of itself: no file, no words.
+                let infected: bool = match id(doc, "source") {
+                    Some(src) => {
+                        sqlx::query_scalar("select exists (select 1 from file_object where tenant_id = $1 and id = $2 and scan_status = 'infected')")
+                            .bind(tenant)
+                            .bind(src)
+                            .fetch_one(&mut **hc.tx)
+                            .await?
+                    }
+                    None => false,
+                };
+                if infected {
+                    return Ok(Some(json!({"state": state, "file": null, "text": null, "truncated": false,
+                        "note": "the file is held back by the malware scanner", "facts": {}})));
+                }
                 let truncated = words.as_ref().is_some_and(|w| w.chars().count() >= super::MAX_WORDS);
                 Ok(Some(
                     json!({"state": state, "file": file, "text": words, "truncated": truncated, "note": s(doc, "note").map(str::to_string).or(note), "facts": facts}),

@@ -35,7 +35,7 @@ export function FocalPointDialog({ item, space, onClose }: { item: Item & { foca
     setRefused(null);
     try {
       await api.post(`/api/v1/DriveSpace/${space}/actions/set_focal_point`, clear ? { file: item.id } : { file: item.id, x: point.x, y: point.y });
-      toast.success(clear ? tr("Focal point cleared") : tr("Focal point saved"));
+      toast(clear ? tr("Focal point cleared") : tr("Focal point saved"), "success");
       onClose();
     } catch (e) {
       setRefused(errorMessage(e));
@@ -75,7 +75,7 @@ export function FocalPointDialog({ item, space, onClose }: { item: Item & { foca
     >
       <p className="faint">{tr("Click the part of the picture that matters most. Arrow keys move the point by one percent; Enter saves.")}</p>
       {broken ? (
-        <StatePanel kind="error" title={tr("This picture cannot be shown")} onRetry={() => (setBroken(false), setLoaded(false), setAttempt(attempt + 1))} />
+        <StatePanel kind="failed" title={tr("This picture cannot be shown")} onRetry={() => (setBroken(false), setLoaded(false), setAttempt(attempt + 1))} />
       ) : (
         <div ref={box} className="drive-focal" role="application" tabIndex={0} aria-label={tr("Focal point: {x}% across, {y}% down", { x: Math.round(point.x * 100), y: Math.round(point.y * 100) })} onClick={click} onKeyDown={key}>
           {!loaded && <Skeleton className="h-48 w-full motion-reduce:animate-none" />}

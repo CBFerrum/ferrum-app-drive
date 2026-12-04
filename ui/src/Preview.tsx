@@ -499,6 +499,15 @@ export interface PreviewProps {
   onDetails: (it: Item) => void;
 }
 
+/** Whether the scanner has held the file back: then nothing of it is shown and there is no Download (the server refuses
+ * its bytes, preview, pictures and words to every reader too). */
+export const heldBack = (info?: { scan?: string | null }) => info?.scan === "infected";
+
+/** What a held-back file shows instead of itself, and why. */
+export function HeldBack() {
+  return <StatePanel kind="denied" title={tr("Held back by the malware scanner")}>{tr("This file was found to be harmful. An administrator can release it or delete it.")}</StatePanel>;
+}
+
 export function Preview({ id, files, editors, narrow, admin, onClose, onGo, onDownload, onShare, onDetails }: PreviewProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [info, setInfo] = useState(false);
@@ -539,7 +548,7 @@ export function Preview({ id, files, editors, narrow, admin, onClose, onGo, onDo
     }
   };
 
-  const infected = fetched.data?.scan === "infected";
+  const infected = heldBack(fetched.data);
   const name = item ? shownName(item.name) : "";
   const down = () => item && onDownload(item);
   const choices = item ? editorsFor({ id, name: item.name, size: item.size }, editors) : [];
@@ -551,7 +560,7 @@ export function Preview({ id, files, editors, narrow, admin, onClose, onGo, onDo
   const body = () => {
     if (fetched.error && !listed) return <Failed error={new Refused(Number((fetched.error as { status?: number }).status ?? 500), errorMessage(fetched.error))} onRetry={() => void fetched.refetch()} />;
     if (!item) return <ReaderSkeleton />;
-    if (infected) return <StatePanel kind="refused" title={tr("Held back by the malware scanner")}>{tr("This file was found to be harmful. An administrator can release it or delete it.")}</StatePanel>;
+    if (infected) return <HeldBack />;
     return <FileBody id={id} item={item} online={editors.online} admin={admin} down={down} />;
   };
 

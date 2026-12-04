@@ -163,12 +163,11 @@ pub(crate) async fn make(k: &Kernel, ctx: &Ctx, source: Uuid, kind: super::Kind,
     Ok(poster)
 }
 
-/// One place the platform's `keep_file_from` is called: what is kept from a source is as scanned as the source was
-/// (derived bytes are not scanned again).
-async fn keep(k: &Kernel, ctx: &Ctx, src: &Source, name: &str, content_type: &str, path: &Path) -> Result<Uuid, Stop> {
+/// One place the platform's `keep_file_from` is called: what is kept from a source inherits the source's scan state (the
+/// platform reads it from the source's id and refuses an infected source; derived bytes are not scanned again).
+async fn keep(k: &Kernel, ctx: &Ctx, source: Uuid, src: &Source, name: &str, content_type: &str, path: &Path) -> Result<Uuid, Stop> {
     let attach = src.entity.as_deref().zip(src.record);
-    let scanned = if src.scan_status == "clean" { "clean" } else { "unscanned" };
-    let kept = k.keep_file_from(ctx, attach, name, content_type, path, Some(scanned)).await?;
+    let kept = k.keep_file_from(ctx, attach, name, content_type, path, Some(source)).await?;
     Ok(kept["id"].as_str().and_then(|s| s.parse().ok()).ok_or_else(|| Error::internal("the file store returned no id"))?)
 }
 
@@ -207,7 +206,7 @@ pub(crate) async fn web_video(k: &Kernel, ctx: &Ctx, source: Uuid, src: &Source)
     args.push(out.to_string_lossy().into_owned());
     run(k, &ffmpeg, &args, &dir.0, Limits { memory_mb: 2048, cpu_secs: 1800, wall_secs: 3600, max_output: 1 << 20 }).await?;
     let name = format!("{}.web_video.mp4", crate::content::stem(&src.name, false));
-    let file = keep(k, ctx, src, &name, "video/mp4", &out).await?;
+    let file = keep(k, ctx, source, src, &name, "video/mp4", &out).await?;
     Ok((file, json!({"duration_s": duration, "width": width, "height": height})))
 }
 

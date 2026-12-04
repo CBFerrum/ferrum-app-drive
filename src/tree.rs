@@ -632,6 +632,7 @@ pub async fn items_json(tx: &mut Tx, tenant: Uuid, g: &Grants, items: &[Item]) -
     let thumbs: HashSet<Uuid> = sqlx::query_scalar(
         "select f.id from e_drive_file f join e_drive_file_version v on v.tenant_id = f.tenant_id and v.id = f.current_version \
          join drive_derivative d on d.tenant_id = f.tenant_id and d.source::text = v.stored_file and d.kind = 'thumbnail' and d.state = 'done' \
+         join file_object o on o.tenant_id = f.tenant_id and o.id = d.source and o.scan_status <> 'infected' \
          where f.tenant_id = $1 and f.id = any($2)",
     )
     .bind(tenant)

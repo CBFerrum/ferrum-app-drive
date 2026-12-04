@@ -541,6 +541,17 @@ pub struct Download {
 pub async fn prepare_download(tx: &mut Tx, ctx: &Ctx, g: &Grants, file: Uuid, no: Option<i64>) -> Result<Download> {
     let f = tree::open_kind(tx, ctx, g, Kind::File, file, Level::View, false).await?;
     let (object, no, _, sha, ctype) = version(tx, ctx.tenant, &f, no).await?;
+    // A version the malware scanner found harmful is held back from every reader, and with it everything made of it
+    // (thumbnail, preview, pictures): they all come through here.
+    let infected: Option<Option<String>> =
+        sqlx::query_scalar("select scan_finding from file_object where tenant_id = $1 and id = $2 and scan_status = 'infected'")
+            .bind(ctx.tenant)
+            .bind(object)
+            .fetch_optional(&mut **tx)
+            .await?;
+    if let Some(finding) = infected {
+        return Err(ferrum_kernel::scan::quarantined(&f.name, finding.as_deref()));
+    }
     Ok(Download { file: f, content_type: ctype.unwrap_or_else(|| "application/octet-stream".into()), version: no, object, sha256: sha })
 }
 
